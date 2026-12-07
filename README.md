@@ -6,7 +6,7 @@
 >
 > **配套模组下载（`angelavatar`）**：
 > - **GitHub Releases**：[0x-supdriver/angel-avatar/releases](https://github.com/0x-supdriver/angel-avatar/releases)
-> - **CurseForge**：待上架（占位）
+> - **CurseForge**：[angel-avatar](https://www.curseforge.com/minecraft/mc-mods/angel-avatar)
 > - **Modrinth**：待上架（占位）
 >
 > **AI 辅助开发声明**：本项目代码与文档在人工架构设计、审查与测试把关下，大量借助 AI 编程助手（LLM）辅助生成与迭代，请按需审阅后再用于生产环境。
