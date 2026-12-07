@@ -47,6 +47,7 @@ class BridgeWebSocketServer:
         logger: Any,
         auth_timeout_sec: float = 10.0,
         policy_provider: Callable[[], dict[str, Any]] | None = None,
+        on_disconnect: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -57,6 +58,7 @@ class BridgeWebSocketServer:
         self.logger = logger
         self.auth_timeout_sec = auth_timeout_sec
         self.policy_provider = policy_provider
+        self.on_disconnect = on_disconnect
 
         self._app: web.Application | None = None
         self._runner: web.AppRunner | None = None
@@ -129,6 +131,11 @@ class BridgeWebSocketServer:
             if astrbot_id and conn is not None:
                 self.registry.unregister_connection(astrbot_id, conn)
                 self.logger.info(f"[angel_avatar] 假人 '{astrbot_id}' 已断开连接")
+                if self.registry.get_connection(astrbot_id) is None and self.on_disconnect is not None:
+                    try:
+                        await self.on_disconnect(astrbot_id)
+                    except Exception as exc:
+                        self.logger.debug(f"[angel_avatar] 断连清理回调异常({astrbot_id}): {exc}")
         return ws
 
     async def _authenticate(

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import random
+import time
 from typing import Any
 
 from astrbot.api import AstrBotConfig, logger
@@ -15,8 +17,10 @@ from astrbot.core.agent.message import TextPart
 from .bridge.action_dispatcher import ActionDispatcher
 from .bridge.instance_registry import InstanceRegistry
 from .bridge.protocol import (
+    DIR_C2S,
     DIR_S2C,
     MSG_ACTION,
+    MSG_STATE_REPORT,
     Envelope,
     generate_ws_token,
     make_envelope,
@@ -25,6 +29,7 @@ from .bridge.protocol import (
 from .bridge.ws_server import BridgeWebSocketServer
 from .core.action_tool import McActionTool
 from .core.context_builder import (
+    ParsedGameInput,
     format_avatar_system_instruction,
     format_temp_world_context,
     parse_incoming_envelope,
@@ -53,7 +58,7 @@ def _plugin_version() -> str:
                     return line.split(":", 1)[1].strip()
     except OSError:
         pass
-    return "1.0.1-beta"
+    return "1.0.2-beta"
 
 
 @register(
@@ -77,6 +82,8 @@ class AngelAvatarPlugin(Star):
         self._ws_host: str = ""
         self._ws_port: int = 0
         self._sync_lock = asyncio.Lock()
+        self._idle_task: asyncio.Task[None] | None = None
+        self._last_autonomous_at: dict[str, float] = {}
 
         # 首次启动若 ws_token 为空，自动生成高强度随机 Token 并持久化
         self._ensure_ws_token()
@@ -211,10 +218,18 @@ class AngelAvatarPlugin(Star):
             on_game_event=self._handle_game_envelope,
             logger=logger,
             policy_provider=self._get_plugin_policy,
+            on_disconnect=self._handle_bot_disconnect,
         )
         self._ws_host = host
         self._ws_port = port
         await self._ws_server.start()
+
+    async def _handle_bot_disconnect(self, astrbot_id: str) -> None:
+        """假人断连时清理其定时任务与待处理事件队列，避免离线空转。"""
+        cancelled = await self.dispatcher.cancel_bot_tasks(astrbot_id)
+        self.event_scheduler.clear_bot(astrbot_id)
+        if cancelled:
+            logger.debug(f"[angel_avatar] 假人 {astrbot_id} 断连，已取消 {cancelled} 个定时任务")
 
     @filter.on_astrbot_loaded()
     async def on_loaded(self) -> None:
@@ -224,6 +239,7 @@ class AngelAvatarPlugin(Star):
             await self._ensure_ws_server()
         except Exception as exc:
             logger.error(f"[angel_avatar] 启动 WebSocket 服务失败: {exc}", exc_info=True)
+        self._ensure_autonomous_idle_task()
 
     async def _on_config_saved_async(self) -> None:
         await self._refresh_registry_from_astrbot()
@@ -239,6 +255,13 @@ class AngelAvatarPlugin(Star):
             self.registry.sync_from_config(self.config, discovered_bots=[])
 
     async def terminate(self) -> None:
+        if self._idle_task is not None and not self._idle_task.done():
+            self._idle_task.cancel()
+            try:
+                await self._idle_task
+            except asyncio.CancelledError:
+                pass
+        self._idle_task = None
         self.event_scheduler.shutdown()
         await self.dispatcher.shutdown()
         if self._ws_server is not None:
@@ -302,7 +325,17 @@ class AngelAvatarPlugin(Star):
         ):
             return
 
+        await self._enqueue_bot_turn(astrbot_id, parsed, envelope)
+
+    async def _enqueue_bot_turn(
+        self,
+        astrbot_id: str,
+        parsed: ParsedGameInput,
+        envelope: Envelope,
+    ) -> None:
         async def _dispatch_to_pipeline() -> None:
+            if self.registry.get_connection(astrbot_id) is None:
+                return
             latest_bot = self.registry.get_bot(astrbot_id)
             if latest_bot is None or not latest_bot.enabled:
                 return
@@ -333,6 +366,74 @@ class AngelAvatarPlugin(Star):
                 f"[angel_avatar] 假人 {astrbot_id} 事件 {parsed.event_name} 调度结果: {action} "
                 f"(待处理={self.event_scheduler.pending_count(astrbot_id)})"
             )
+
+    def _ensure_autonomous_idle_task(self) -> None:
+        if self._idle_task is not None and not self._idle_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            self._idle_task = loop.create_task(self._autonomous_idle_loop())
+        except RuntimeError:
+            pass
+
+    async def _autonomous_idle_loop(self) -> None:
+        """空闲自主找事做后台巡检：仅在开启且假人长期无交互/无任务时按概率触发。"""
+        while True:
+            try:
+                await asyncio.sleep(30.0)
+                if not bool(self.config.get("enable_autonomous_idle", False)):
+                    continue
+                interval_sec = max(
+                    30.0, float(self.config.get("autonomous_idle_interval_sec", 180) or 180.0)
+                )
+                prob = float(self.config.get("autonomous_idle_probability", 0.35) or 0.0)
+                prob = max(0.0, min(1.0, prob))
+                if prob <= 0.0:
+                    continue
+
+                now = time.time()
+                for bot in self.registry.list_bots():
+                    if not bot.enabled or self.registry.get_connection(bot.astrbot_id) is None:
+                        continue
+                    if self.event_scheduler.is_busy(bot.astrbot_id):
+                        continue
+                    snap = self.registry.get_snapshot(bot.astrbot_id)
+                    rt = snap.runtime_state or {}
+                    if rt.get("running") or rt.get("queued"):
+                        continue
+                    last_active = max(
+                        float(snap.updated_at or 0.0),
+                        self._last_autonomous_at.get(bot.astrbot_id, 0.0),
+                    )
+                    if (now - last_active) < interval_sec:
+                        continue
+                    self._last_autonomous_at[bot.astrbot_id] = now
+                    if random.random() >= prob:
+                        continue
+
+                    parsed = ParsedGameInput(
+                        prompt_text=(
+                            "[自主空闲时刻] 当前周围暂时没有玩家对话或待执行任务。"
+                            "请结合当前状态与周围环境，按你的人格自然决定是否找点事做"
+                            "（例如围绕家巡回 wander(anchor=\"home\")、去钓鱼、环顾四周、做个轻松的 emote 等）；"
+                            "若想休息也可以不调用任何工具。"
+                        ),
+                        sender_id=bot.astrbot_id,
+                        sender_name=bot.display_name,
+                        event_name="state_idle",
+                        is_chat=False,
+                        should_trigger=True,
+                    )
+                    env = make_envelope(
+                        MSG_STATE_REPORT,
+                        {"kind": "autonomous_idle"},
+                        direction=DIR_C2S,
+                    )
+                    await self._enqueue_bot_turn(bot.astrbot_id, parsed, env)
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                logger.debug(f"[angel_avatar] 自主空闲巡检异常: {exc}")
 
     @filter.after_message_sent(priority=10)
     async def on_avatar_after_message_sent(self, event: AstrMessageEvent) -> None:
@@ -404,6 +505,9 @@ class AngelAvatarPlugin(Star):
         bot = self.registry.get_bot(astrbot_id)
         if bot is None:
             return
+
+        if req.func_tool is not None:
+            req.func_tool.remove_tool("send_message_to_user")
 
         snapshot = self.registry.get_snapshot(astrbot_id)
         if isinstance(req.contexts, list) and req.contexts:

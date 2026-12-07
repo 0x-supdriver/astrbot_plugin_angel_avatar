@@ -2,7 +2,7 @@ name: astrbot_plugin_angel_avatar
 display_name: 天使化身
 short_desc: "Minecraft（26.1.2 NeoForge）天使化身模组桥接插件：支持独立运行（原生人格与短期记忆），推荐搭配「天使之魂」以获得完整的跨世界长期记忆能力。"
 desc: "Minecraft（26.1.2 NeoForge）天使化身模组配套桥接插件：通过 WebSocket 长连接将游戏事件与 33 项动态能力接入 AstrBot，支持独立运行（原生人格与短期记忆），推荐搭配「天使之魂」获得完整跨世界长期记忆能力，并支持 QQ/IM 跨端查询与白名单远程动作。"
-version: 1.0.1-beta
+version: 1.0.2-beta
 author: 0x-supdriver
 repo: https://github.com/0x-supdriver/astrbot_plugin_angel_avatar
 astrbot_version: ">=4.24,<5"

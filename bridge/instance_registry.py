@@ -259,6 +259,16 @@ class WorldSnapshot:
                     suffix.append(f"{dist:.1f}m")
                 if all(isinstance(v, (int, float)) for v in (ex, ey, ez)):
                     suffix.append(f"@({ex:.1f},{ey:.1f},{ez:.1f})")
+                mh = str(ent.get("main_hand") or "").strip()
+                oh = str(ent.get("off_hand") or "").strip()
+                if mh.startswith("minecraft:"):
+                    mh = mh[len("minecraft:"):]
+                if oh.startswith("minecraft:"):
+                    oh = oh[len("minecraft:"):]
+                if mh:
+                    suffix.append(f"主手:{mh}")
+                if oh:
+                    suffix.append(f"副手:{oh}")
                 compact_entities.append(f"{name}({', '.join(suffix)})" if suffix else str(name))
             if compact_entities:
                 lines.append(f"- 附近实体: {', '.join(compact_entities)}")

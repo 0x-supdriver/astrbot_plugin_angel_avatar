@@ -4,7 +4,14 @@
 
 > **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge，客户端与服务端均需安装）**，AstrBot 版本要求 `>=4.24,<5`。本仓库仅包含 AstrBot 插件侧实现，不包含 Minecraft 模组（Java/NeoForge）代码。
 >
+> **配套模组下载（`angelavatar`）**：
+> - **GitHub Releases**：[0x-supdriver/angel-avatar/releases](https://github.com/0x-supdriver/angel-avatar/releases)
+> - **CurseForge**：待上架（占位）
+> - **Modrinth**：待上架（占位）
+>
 > **AI 辅助开发声明**：本项目代码与文档在人工架构设计、审查与测试把关下，大量借助 AI 编程助手（LLM）辅助生成与迭代，请按需审阅后再用于生产环境。
+>
+> **画个大饼**：鉴于造房子、挖矿等长执行链的复杂任务极其消耗 Token 且会拖慢 LLM 回复时间，等把普通的拟真和实时交互打磨完成后，再去实现这些大工程。
 
 ---
 

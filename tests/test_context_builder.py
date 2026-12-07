@@ -198,6 +198,51 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertNotIn("OldZombie", text)
         self.assertIn("hello now", text)
 
+    def test_sight_player_and_surroundings_hands_and_emote_guidance(self) -> None:
+        env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "sight_player",
+                "data": {
+                    "players": ["Steve", "Alex"],
+                    "player_hands": {
+                        "Steve": {
+                            "main_hand": "minecraft:diamond_sword",
+                            "off_hand": "minecraft:shield",
+                        }
+                    },
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed = parse_incoming_envelope(
+            self.bot, env, self.snapshot, trigger_on_sight_player=True
+        )
+        self.assertTrue(parsed.should_trigger)
+        self.assertIn("Steve(主手:diamond_sword, 副手:shield)", parsed.prompt_text)
+        self.assertIn("Alex", parsed.prompt_text)
+
+        self.snapshot.apply_state_report(
+            "surroundings",
+            {
+                "entities": [
+                    {
+                        "name": "Steve",
+                        "type": "minecraft:player",
+                        "dist": 3.5,
+                        "main_hand": "minecraft:poppy",
+                    }
+                ]
+            },
+            seq=2,
+        )
+        summary = self.snapshot.format_compact_summary()
+        self.assertIn("Steve(3.5m, 主手:poppy)", summary)
+
+        sys_prompt = format_avatar_system_instruction(self.bot, 60)
+        self.assertIn("emote", sys_prompt)
+        self.assertIn("同时执行", sys_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

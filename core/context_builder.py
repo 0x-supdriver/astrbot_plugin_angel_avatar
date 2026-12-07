@@ -167,6 +167,24 @@ def _merge_inline_damage_snapshot(snapshot: WorldSnapshot, data: dict[str, Any])
         snapshot.nearby_entities = [dict(e) for e in nearby if isinstance(e, dict)]
 
 
+def _compact_item_id(item_id: Any) -> str:
+    text = str(item_id or "").strip()
+    if text.startswith("minecraft:"):
+        return text[len("minecraft:"):]
+    return text
+
+
+def _format_hands_suffix(main_hand: Any, off_hand: Any) -> str:
+    parts: list[str] = []
+    mh = _compact_item_id(main_hand)
+    oh = _compact_item_id(off_hand)
+    if mh:
+        parts.append(f"主手:{mh}")
+    if oh:
+        parts.append(f"副手:{oh}")
+    return ", ".join(parts)
+
+
 def _format_inline_nearby(nearby: Any) -> str:
     if not isinstance(nearby, list) or not nearby:
         return ""
@@ -215,8 +233,19 @@ def _format_non_chat_event(event_name: str, data: dict[str, Any]) -> str:
         return f"[MC事件:切换维度] 当前进入 {dim}".strip()
     if event_name == "sight_player":
         players = data.get("players")
+        player_hands = data.get("player_hands") if isinstance(data.get("player_hands"), dict) else {}
         if isinstance(players, list) and players:
-            return f"[MC事件:视野玩家变化] 16格视野内玩家: {', '.join(str(p) for p in players)}"
+            formatted: list[str] = []
+            for p in players:
+                pname = str(p)
+                hands = player_hands.get(pname)
+                if isinstance(hands, dict):
+                    hs = _format_hands_suffix(hands.get("main_hand"), hands.get("off_hand"))
+                    if hs:
+                        formatted.append(f"{pname}({hs})")
+                        continue
+                formatted.append(pname)
+            return f"[MC事件:视野玩家变化] 16格视野内玩家: {', '.join(formatted)}"
         return "[MC事件:视野玩家变化] 16格视野内暂无其他玩家"
     return f"[MC事件:{event_name}] {json.dumps(data, ensure_ascii=False)}"
 
@@ -334,8 +363,10 @@ def format_avatar_system_instruction(
         "- 你当前正作为一名 Minecraft 游戏内假人实体与玩家共处同一世界。\n"
         "- 如需执行任何游戏内动作或发言，必须调用唯一工具 `mc_action`，且只能使用下方 `[当前假人已启用能力]` 中列出的能力名与参数。\n"
         "- 参数请使用标准嵌套结构（所有能力参数放入 `args` 对象），例如：`mc_action(actions=[{\"action\":\"look_dir\",\"args\":{\"yaw\":90,\"pitch\":0,\"relative\":true}},{\"action\":\"say\",\"args\":{\"text\":\"转好啦！\"}}])`。\n"
-        "- **快速响应原则（重要）**：\n"
+        "- **快速响应与表情配合原则（重要）**：\n"
         "  - 所有需要让玩家在游戏公屏看到的话（包括动作执行后的简短反馈）**必须**放进 `mc_action` 的 `say` 动作中（可在同一次 `actions` 批次末尾附带 `say`）。\n"
+        "  - `emote` 是表达情绪的绝佳方式，**可与 `say` 在同一批 `actions` 中同时执行**（例如边做动作边说话），请在合适情绪下自然配合使用。\n"
+        "  - 模组支持 `use_item(hold_ticks)`（拉弓/蓄弩/举盾/喝药水/三叉戟）、`wander(anchor=\"home\")`（围绕家巡回）及 `0..35` 全背包槽位；其中 `eat`/`eat_slot` 会真实等待进食完成。\n"
         "  - 遇到普通打招呼、闲聊或当前上下文已有答案的问题，请**直接调用一次 `mc_action(actions=[{\"action\":\"say\",...}])` 回复**，不要先调用 `query_avatar_state` 查周围实体或背包。\n"
         "  - `damage` 受击事件已内联当前血量、饱食、护甲与 8 格内附近实体，**无需再调用 `query_avatar_state`**，请直接用 `mc_action` 做出避险、反击或呼救反应。\n"
         "  - 仅在玩家明确询问背包物品、远处未知目标或当前快照确实缺少关键信息时，才调用 `query_avatar_state`。\n"

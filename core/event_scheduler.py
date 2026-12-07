@@ -174,6 +174,13 @@ class BotEventScheduler:
             raise
         return True
 
+    def touch_in_flight(self, astrbot_id: str) -> None:
+        """工具调用期间刷新活跃心跳，避免长 tool loop 被误判超时。"""
+        st = self._states.get(astrbot_id)
+        if st is not None and st.in_flight_since is not None:
+            st.in_flight_since = time.monotonic()
+            self._arm_watchdog(astrbot_id, st)
+
     def clear_bot(self, astrbot_id: str) -> None:
         st = self._states.pop(astrbot_id, None)
         if st is not None:
@@ -187,3 +194,13 @@ class BotEventScheduler:
     def pending_count(self, astrbot_id: str) -> int:
         st = self._states.get(astrbot_id)
         return len(st.pending) if st is not None else 0
+
+    def is_busy(self, astrbot_id: str) -> bool:
+        st = self._states.get(astrbot_id)
+        if st is None:
+            return False
+        if st.pending:
+            return True
+        if st.in_flight_since is not None and (time.monotonic() - st.in_flight_since) < self._timeout:
+            return True
+        return False

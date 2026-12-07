@@ -42,6 +42,24 @@
     "default": false,
     "hint": "默认关闭（仅静默更新快照，避免玩家频繁进出视野烧 token 及污染记忆）；开启后受普通事件冷却控制。"
   },
+  "enable_autonomous_idle": {
+    "description": "空闲时自主找事做（实验性）",
+    "type": "bool",
+    "default": false,
+    "hint": "默认关闭（避免压测静默窗或挂机期间额外消耗 Token）。开启后，假人在线且长时间空闲时将按设定间隔与概率自主挑选动作（如围绕家巡回 wander、钓鱼、环顾、做表情等）。"
+  },
+  "autonomous_idle_interval_sec": {
+    "description": "自主行动检查间隔（秒）",
+    "type": "int",
+    "default": 180,
+    "hint": "假人无对话与无运行中任务持续超过该秒数后，才允许触发一次自主行动判定（默认 180 秒，最小 30 秒）。"
+  },
+  "autonomous_idle_probability": {
+    "description": "自主行动触发概率（0~1）",
+    "type": "float",
+    "default": 0.35,
+    "hint": "满足空闲间隔条件时触发自主行动的概率（0.0~1.0，默认 0.35）。"
+  },
   "context_max_turns": {
     "description": "假人上下文高水位轮数上限",
     "type": "int",

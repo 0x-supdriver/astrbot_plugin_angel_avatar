@@ -97,6 +97,17 @@ class QueryAvatarStateTool(FunctionTool[AstrAgentContext]):
 
         target = str(kwargs.get("target") or "").strip().lower()
         if target == "summary":
+            if self.dispatcher.registry.get_connection(astrbot_id) is None:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "online": False,
+                        "astrbot_id": astrbot_id,
+                        "target": "summary",
+                        "error": f"假人 '{astrbot_id}' 当前未连接（不在线）",
+                    },
+                    ensure_ascii=False,
+                )
             snap = self.dispatcher.registry.get_snapshot(astrbot_id)
             return json.dumps(
                 {
