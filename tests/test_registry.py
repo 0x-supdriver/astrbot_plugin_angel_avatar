@@ -147,15 +147,27 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
             {"radius": 8.0, "entities": [{"name": "Steve", "type": "minecraft:player", "dist": 3.5, "x": 12.0, "y": 64.0, "z": -4.0}]},
             seq=6,
         )
+        snap.apply_state_report(
+            "inventory",
+            {
+                "items": [
+                    {"slot": 0, "id": "minecraft:diamond_sword", "count": 1},
+                    {"slot": 9, "id": "minecraft:cooked_beef", "count": 16},
+                ]
+            },
+            seq=7,
+        )
         full_summary = snap.format_compact_summary()
         self.assertIn("18.5/20.0 HP", full_summary)
-        self.assertIn("主手=minecraft:diamond_swordx1, 副手=空", full_summary)
-        self.assertIn("快捷栏(当前槽0): [0]minecraft:diamond_swordx1", full_summary)
+        self.assertIn("主手=diamond_swordx1, 副手=空", full_summary)
+        self.assertIn("快捷栏(当前槽0): [0]diamond_swordx1", full_summary)
+        self.assertIn("背包(非快捷栏): [9]cooked_beefx16", full_summary)
+        self.assertNotIn("[0]diamond_swordx1, [9]", full_summary)
         self.assertIn("Steve(3.5m, @(12.0,64.0,-4.0))", full_summary)
 
         # 空列表不应塞入脏条目
-        snap.apply_state_report("surroundings", {"radius": 8.0, "entities": []}, seq=7)
-        snap.apply_state_report("inventory", {"armor": [], "off_hand": {}, "items": []}, seq=8)
+        snap.apply_state_report("surroundings", {"radius": 8.0, "entities": []}, seq=8)
+        snap.apply_state_report("inventory", {"armor": [], "off_hand": {}, "items": []}, seq=9)
         self.assertEqual(snap.nearby_entities, [])
         self.assertEqual(snap.inventory, [])
 

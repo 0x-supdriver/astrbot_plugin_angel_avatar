@@ -242,6 +242,21 @@ class ContextBuilderTests(unittest.TestCase):
         sys_prompt = format_avatar_system_instruction(self.bot, 60)
         self.assertIn("emote", sys_prompt)
         self.assertIn("同时执行", sys_prompt)
+        self.assertIn("循环轮询", sys_prompt)
+
+    def test_exclude_latest_event_in_temp_world_context(self) -> None:
+        self.snapshot.record_event("chat", {"sender": "Dev", "text": "旧消息"})
+        self.snapshot.record_event("damage", {"amount": 2.0, "source": "Zombie", "hp": 18.0})
+
+        with_latest = format_temp_world_context(
+            self.snapshot, self.bot, recent_event_ttl_sec=180.0, exclude_latest_event=False
+        )
+        without_latest = format_temp_world_context(
+            self.snapshot, self.bot, recent_event_ttl_sec=180.0, exclude_latest_event=True
+        )
+        self.assertIn("Zombie", with_latest)
+        self.assertNotIn("Zombie", without_latest)
+        self.assertIn("旧消息", without_latest)
 
 
 if __name__ == "__main__":

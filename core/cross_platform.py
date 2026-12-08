@@ -38,9 +38,9 @@ def _cross_platform_cfg(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def can_im_query(event: Any, config: dict[str, Any]) -> bool:
-    """判断非 angelavatar 的 IM 会话是否被允许只读查询 MC 假人状态。"""
+    """判断非 angelavatar 的 IM 会话是否被允许只读查询 MC 假人状态（默认关闭；开启后白名单为空则放行）。"""
     cp = _cross_platform_cfg(config)
-    if not bool(cp.get("enable_im_query", True)):
+    if not bool(cp.get("enable_im_query", False)):
         return False
     whitelist = _normalize_id_set(cp.get("im_query_whitelist"))
     if not whitelist:

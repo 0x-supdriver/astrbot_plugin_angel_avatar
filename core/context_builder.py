@@ -324,14 +324,18 @@ def format_temp_world_context(
     *,
     recent_event_ttl_sec: float = 180.0,
     now_ts: float | None = None,
+    exclude_latest_event: bool = False,
 ) -> str:
     """生成写入 extra_user_content_parts 的临时动态游戏环境与运行态上下文（不含稳定能力集，保护前缀缓存）。"""
     parts = [f"[化身身份] astrbot_id={bot.astrbot_id} 名称={bot.display_name}"]
     parts.append(snapshot.format_compact_summary())
     if snapshot.recent_events:
         now = now_ts if now_ts is not None else time.time()
+        ev_list = list(snapshot.recent_events)
+        if exclude_latest_event and ev_list:
+            ev_list = ev_list[:-1]
         recent_lines = []
-        for ev in list(snapshot.recent_events)[-3:]:
+        for ev in ev_list[-3:]:
             ev_ts = ev.get("ts")
             if (
                 recent_event_ttl_sec > 0
@@ -370,6 +374,7 @@ def format_avatar_system_instruction(
         "  - 遇到普通打招呼、闲聊或当前上下文已有答案的问题，请**直接调用一次 `mc_action(actions=[{\"action\":\"say\",...}])` 回复**，不要先调用 `query_avatar_state` 查周围实体或背包。\n"
         "  - `damage` 受击事件已内联当前血量、饱食、护甲与 8 格内附近实体，**无需再调用 `query_avatar_state`**，请直接用 `mc_action` 做出避险、反击或呼救反应。\n"
         "  - 仅在玩家明确询问背包物品、远处未知目标或当前快照确实缺少关键信息时，才调用 `query_avatar_state`。\n"
+        "  - **严禁在单轮内用 `wait` + `query_avatar_state` 循环轮询**：下发 `mc_action` 后若需等待动作完成或外界变化，请直接结束本回合，不要反复等待与查询拉长单轮上下文。\n"
         "- `mc_action` 支持 `actions`（立即投递给模组任务队列，可选 `start_time`/`end_time` tick）与 `schedule`（插件侧定时 `delay_sec`/`at_sec`，上限 "
         f"{max_window_sec} 秒）。\n"
         "- 请留意 `[当前游戏状态]` 中的 `动作运行态` 与 `最近完成任务`（如 `failed` 及原因）；不需要行动时可不调用工具。\n"

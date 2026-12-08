@@ -90,10 +90,10 @@
     "hint": "允许在 QQ 等 IM 会话中实时查询 MC 假人状态，或由白名单内的主人远程下发动作。",
     "items": {
       "enable_im_query": {
-        "description": "允许 IM 会话只读查询 MC 假人状态",
+        "description": "允许 IM 会话只读查询 MC 假人状态（默认关闭）",
         "type": "bool",
-        "default": true,
-        "hint": "开启后，授权 IM 会话可调用 query_avatar_state 实时询问假人在 MC 里的位置、血量、背包或周围环境。"
+        "default": false,
+        "hint": "默认关闭。开启后，授权 IM 会话可调用 query_avatar_state 实时询问假人在 MC 里的位置、血量、背包或周围环境；未开启时不会向普通 IM 会话注入跨端提示或工具。"
       },
       "im_query_whitelist": {
         "description": "跨端查询白名单（UMO 或用户 ID）",

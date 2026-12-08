@@ -24,10 +24,12 @@ class CrossPlatformTests(unittest.IsolatedAsyncioTestCase):
         ev = _DummyEvent("default:FriendMessage:10001", "10001")
         ev_other = _DummyEvent("default:GroupMessage:99999", "20002")
 
-        # 默认开启且白名单为空：允许只读查询
-        self.assertTrue(can_im_query(ev, {}))
-        # 关闭时一律拒绝
+        # 默认关闭：未显式开启时一律拒绝
+        self.assertFalse(can_im_query(ev, {}))
         self.assertFalse(can_im_query(ev, {"cross_platform": {"enable_im_query": False}}))
+        # 开启且白名单为空：默认放行所有 IM 会话
+        self.assertTrue(can_im_query(ev, {"cross_platform": {"enable_im_query": True}}))
+        self.assertTrue(can_im_query(ev_other, {"cross_platform": {"enable_im_query": True, "im_query_whitelist": []}}))
         # 配置白名单后仅命中 UMO 或 sender_id 放行
         cfg = {
             "cross_platform": {

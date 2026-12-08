@@ -496,7 +496,12 @@ class AngelAvatarPlugin(Star):
                     hint += " 用户询问游戏内情况时可调用 query_avatar_state 查询。"
                 if allow_remote:
                     hint += " 当前会话已获白名单授权，必要时可调用 mc_action 远程下发指令。"
-                req.extra_user_content_parts.append(TextPart(text=hint).mark_as_temp())
+                already_has_im_hint = any(
+                    isinstance(p, TextPart) and p.text.startswith("[跨端 MC 化身在线]")
+                    for p in req.extra_user_content_parts
+                )
+                if not already_has_im_hint:
+                    req.extra_user_content_parts.append(TextPart(text=hint).mark_as_temp())
             return
 
         astrbot_id = str(
@@ -533,15 +538,24 @@ class AngelAvatarPlugin(Star):
                 snapshot,
                 bot,
                 recent_event_ttl_sec=event_ttl,
+                exclude_latest_event=True,
             )
 
-        req.extra_user_content_parts.append(TextPart(text=snapshot_text).mark_as_temp())
-        window_sec = int(self._get_action_window_sec())
-        req.system_prompt = (req.system_prompt or "") + format_avatar_system_instruction(
-            bot,
-            window_sec,
-            capabilities_text=snapshot.format_capabilities_prompt(),
+        already_has_snapshot = any(
+            isinstance(p, TextPart) and p.text.startswith("[化身身份]")
+            for p in req.extra_user_content_parts
         )
+        if not already_has_snapshot:
+            req.extra_user_content_parts.append(TextPart(text=snapshot_text).mark_as_temp())
+
+        window_sec = int(self._get_action_window_sec())
+        sys_marker = f"# Minecraft 天使化身控制说明 ({bot.display_name} / {bot.astrbot_id})"
+        if sys_marker not in (req.system_prompt or ""):
+            req.system_prompt = (req.system_prompt or "") + format_avatar_system_instruction(
+                bot,
+                window_sec,
+                capabilities_text=snapshot.format_capabilities_prompt(),
+            )
 
     @filter.command("avatar")
     async def avatar_status_command(self, event: AstrMessageEvent):

@@ -169,6 +169,42 @@ class ContextPrunerTests(unittest.TestCase):
         self.assertFalse(any(m.get("tool_call_id") == "orphan" for m in pruned))
         self.assertEqual(len([m for m in pruned if m["role"] == "user"]), 1)
 
+    def test_state_trigger_and_idle_use_event_ttl_and_char_budget_compacts_think(self) -> None:
+        now = datetime(2026, 12, 4, 12, 0)
+        contexts: list[dict] = []
+        # 5 分钟前的状态触发与空闲提示应按 event_ttl_sec=180 淘汰
+        contexts.extend(_make_turn("[MC状态触发:vitals] hp=10", now - timedelta(minutes=5)))
+        contexts.extend(_make_turn("[自主空闲时刻] 巡逻一下", now - timedelta(minutes=4)))
+        # 3 轮新鲜聊天，其中第 1 轮带有超长 think 块（总字符超过 max_total_chars）
+        contexts.extend(
+            _make_turn(
+                "[MC聊天/avatar_coop] 队友: 你好",
+                now - timedelta(minutes=2),
+                with_think=True,
+                tool_output="A" * 1000,
+            )
+        )
+        # 往第 1 轮新鲜聊天的 think 块灌入大体积内容
+        contexts[-3]["content"][0]["think"] = "T" * 6000
+        contexts.extend(_make_turn("[MC聊天] Dev: 收到", now - timedelta(minutes=1)))
+        contexts.extend(_make_turn("[MC聊天] Dev: 走吧", now - timedelta(seconds=10)))
+
+        pruned, stats = prune_avatar_contexts(
+            contexts,
+            max_turns=12,
+            event_ttl_sec=180,
+            chat_ttl_sec=900,
+            compact_keep_recent=2,
+            max_total_chars=4000,
+            now=now,
+        )
+        self.assertTrue(stats.changed)
+        self.assertEqual(stats.expired_dropped, 2)
+        self.assertEqual(stats.turns_after, 3)
+        # 第 1 轮新鲜聊天超过 compact_keep_recent=2，其 think 块应被剥离且 tool 被截断
+        first_assistant = [m for m in pruned if m["role"] == "assistant"][0]
+        self.assertNotIn("think", str(first_assistant))
+
 
 if __name__ == "__main__":
     unittest.main()

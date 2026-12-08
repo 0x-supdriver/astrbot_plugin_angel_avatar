@@ -207,29 +207,41 @@ class WorldSnapshot:
                 vital_str += f", 氧气 {self.vitals['air']}/{self.vitals.get('max_air', 300)}"
             lines.append(vital_str)
 
+        def _strip_ns(val: Any) -> str:
+            text = str(val or "").strip()
+            if text.startswith("minecraft:"):
+                return text[len("minecraft:"):]
+            return text
+
         if self.hands:
             def _fmt_hand(h: Any) -> str:
                 if not isinstance(h, dict):
                     return "空"
                 item = str(h.get("item") or "").strip()
                 count = h.get("count", 0)
-                if not item or item == "minecraft:air" or not count:
+                if not item or item in ("minecraft:air", "air") or not count:
                     return "空"
-                return f"{item}x{count}"
+                return f"{_strip_ns(item)}x{count}"
 
             lines.append(
                 f"- 双手: 主手={_fmt_hand(self.hands.get('main_hand'))}, "
                 f"副手={_fmt_hand(self.hands.get('off_hand'))}"
             )
 
+        hotbar_slots_shown: set[int] = set()
         if self.hotbar:
             sel = self.hotbar.get("selected_slot", 0)
             slots = self.hotbar.get("slots") if isinstance(self.hotbar.get("slots"), list) else []
-            hb_items = [
-                f"[{s.get('slot', '?')}]{s.get('item', 'empty')}x{s.get('count', 1)}"
-                for s in slots[:9]
-                if isinstance(s, dict)
-            ]
+            hb_items = []
+            for s in slots[:9]:
+                if not isinstance(s, dict):
+                    continue
+                slot_idx = s.get("slot", "?")
+                if isinstance(slot_idx, int):
+                    hotbar_slots_shown.add(slot_idx)
+                hb_items.append(
+                    f"[{slot_idx}]{_strip_ns(s.get('item', 'empty'))}x{s.get('count', 1)}"
+                )
             hb_str = ", ".join(hb_items) if hb_items else "空"
             lines.append(f"- 快捷栏(当前槽{sel}): {hb_str}")
 
@@ -275,15 +287,22 @@ class WorldSnapshot:
 
         if self.inventory:
             compact_inv = []
-            for item in self.inventory[:10]:
+            skip_hotbar = bool(self.hotbar)
+            for item in self.inventory:
                 if not isinstance(item, dict):
                     continue
                 slot = item.get("slot", "?")
-                item_id = item.get("id") or item.get("item") or "empty"
+                # 若上方已输出快捷栏，则跳过 0..8 槽位避免整行重复
+                if skip_hotbar and isinstance(slot, int) and (0 <= slot <= 8 or slot in hotbar_slots_shown):
+                    continue
+                item_id = _strip_ns(item.get("id") or item.get("item") or "empty")
                 count = item.get("count", 1)
                 compact_inv.append(f"[{slot}]{item_id}x{count}")
+                if len(compact_inv) >= 10:
+                    break
             if compact_inv:
-                lines.append(f"- 快捷栏/背包: {', '.join(compact_inv)}")
+                label = "背包(非快捷栏)" if skip_hotbar else "快捷栏/背包"
+                lines.append(f"- {label}: {', '.join(compact_inv)}")
 
         if self.runtime_state:
             tick = self.runtime_state.get("tick")

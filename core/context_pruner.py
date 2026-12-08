@@ -9,8 +9,8 @@ from datetime import datetime
 from typing import Any
 
 _DATETIME_RE = re.compile(r"Current datetime:\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})")
-_EVENT_PREFIX_RE = re.compile(r"^\s*\[MC事件:")
-_CHAT_PREFIX_RE = re.compile(r"^\s*\[MC聊天\]")
+_EVENT_PREFIX_RE = re.compile(r"^\s*(?:\[MC事件:|\[MC状态触发:|\[自主空闲时刻\])")
+_CHAT_PREFIX_RE = re.compile(r"^\s*\[MC聊天(?:/[^\]]+)?\]")
 
 
 @dataclass(slots=True)
@@ -90,26 +90,64 @@ def _group_turns(
     return leading, turns
 
 
-def _compact_turn(turn: list[dict[str, Any]], *, max_tool_chars: int = 360) -> list[dict[str, Any]]:
-    """压缩较旧轮次中的 think 思考块与超长 tool 返回，保留有效语义与工具调用配对。"""
+def _estimate_turn_chars(turn: list[dict[str, Any]]) -> int:
+    """估算单轮消息的字符体量（含 think 思考块与 tool 返回）。"""
+    total = 0
+    for msg in turn:
+        content = msg.get("content")
+        if isinstance(content, str):
+            total += len(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict):
+                    for key in ("text", "think"):
+                        val = part.get(key)
+                        if isinstance(val, str):
+                            total += len(val)
+        rc = msg.get("reasoning_content")
+        if isinstance(rc, str):
+            total += len(rc)
+    return total
+
+
+def _compact_turn(
+    turn: list[dict[str, Any]],
+    *,
+    max_tool_chars: int = 360,
+    max_assistant_chars: int = 480,
+) -> list[dict[str, Any]]:
+    """压缩较旧轮次中的 think 思考块、超长 assistant 正文与超长 tool 返回，保留有效语义与工具调用配对。"""
     compacted: list[dict[str, Any]] = []
     for msg in turn:
         role = str(msg.get("role") or "")
         if role == "assistant":
             item = copy.copy(msg)
+            item.pop("reasoning_content", None)
             content = item.get("content")
             if isinstance(content, list):
-                kept_parts = [
-                    p
-                    for p in content
-                    if not (isinstance(p, dict) and p.get("type") == "think")
-                ]
+                kept_parts = []
+                for p in content:
+                    if isinstance(p, dict) and p.get("type") == "think":
+                        continue
+                    if (
+                        isinstance(p, dict)
+                        and p.get("type") == "text"
+                        and isinstance(p.get("text"), str)
+                        and len(p["text"]) > max_assistant_chars
+                    ):
+                        np = copy.copy(p)
+                        np["text"] = p["text"][:max_assistant_chars] + "...[truncated]"
+                        kept_parts.append(np)
+                    else:
+                        kept_parts.append(p)
                 if kept_parts:
                     item["content"] = kept_parts
                 elif item.get("tool_calls"):
                     item["content"] = ""
                 else:
                     item["content"] = "[已执行]"
+            elif isinstance(content, str) and len(content) > max_assistant_chars:
+                item["content"] = content[:max_assistant_chars] + "...[truncated]"
             compacted.append(item)
         elif role == "tool":
             item = copy.copy(msg)
@@ -130,13 +168,14 @@ def prune_avatar_contexts(
     chat_ttl_sec: float = 900.0,
     event_ttl_sec: float = 180.0,
     compact_keep_recent: int = 2,
+    max_total_chars: int = 16000,
     now: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], PruneStats]:
     """裁剪假人历史上下文并淘汰过期游戏事件。
 
     采用高/低水位（High/Low Watermark）迟滞策略：
-    - 当轮次数未超过 `max_turns` 且无过期轮次时原样返回，100% 保护 LLM 前缀缓存；
-    - 触发裁剪时：先淘汰超过 TTL 的旧游戏事件与旧聊天，再按 `keep_turns` 截断并压缩较旧轮次的 think/tool 冗余。
+    - 当轮次数未超过 `max_turns`、无过期轮次且总字符量未超过 `max_total_chars` 时原样返回，100% 保护 LLM 前缀缓存；
+    - 触发裁剪时：先淘汰超过 TTL 的旧游戏事件与旧聊天，再按 `keep_turns` 截断并压缩较旧轮次的 think/tool/超长回复冗余。
     """
     if not contexts:
         return contexts, PruneStats(False, 0, 0, 0, 0)
@@ -161,8 +200,10 @@ def prune_avatar_contexts(
 
     has_expired = any(expired_flags)
     over_high_watermark = max_turns > 0 and turns_before > max_turns
+    total_chars = sum(_estimate_turn_chars(t) for t in turns)
+    over_char_budget = max_total_chars > 0 and total_chars > max_total_chars
 
-    if not has_expired and not over_high_watermark:
+    if not has_expired and not over_high_watermark and not over_char_budget:
         return contexts, PruneStats(False, turns_before, turns_before, 0, 0)
 
     kept = [turn for turn, is_exp in zip(turns, expired_flags) if not is_exp]
@@ -184,8 +225,13 @@ def prune_avatar_contexts(
         else:
             result.extend(turn)
 
+    changed = (
+        has_expired
+        or over_high_watermark
+        or result != contexts
+    )
     return result, PruneStats(
-        changed=True,
+        changed=changed,
         turns_before=turns_before,
         turns_after=len(kept),
         expired_dropped=expired_dropped,

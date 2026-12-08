@@ -203,10 +203,8 @@ def create_synthetic_event(
     event.set_extra("angelavatar_bot_id", bot.astrbot_id)
     event.set_extra("angelavatar_event_name", parsed.event_name)
     event.set_extra("angelavatar_bypass_angelheart", bypass_angelheart)
-    event.set_extra(
-        "angelavatar_snapshot_text",
-        format_temp_world_context(snapshot, bot),
-    )
+    # 延迟到 on_llm_request 按用户配置的 context_event_ttl_sec 与最新快照动态生成临时上下文，
+    # 避免写死 180s TTL 或在排队后使用陈旧快照。
 
     # 显式标记未经天使之心重写，避免天使之魂误判格式；并挂上秘书级结构化摘要供 RAG 召回
     event.set_extra("angelheart_prompt_rewritten", False)
