@@ -258,6 +258,57 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertNotIn("Zombie", without_latest)
         self.assertIn("旧消息", without_latest)
 
+    def test_task_finished_event_with_text_and_fallback(self) -> None:
+        env_with_text = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "task_finished",
+                "data": {
+                    "action": "follow",
+                    "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                    "status": "completed",
+                    "tick": 12345,
+                    "target": "Steve",
+                    "duration_ticks": 600,
+                    "finish_cause": "timeout",
+                    "text": "跟随 Steve 的定时已到，已自动停止跟随，可自行决定是否继续跟随或切换其他行动。",
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed = parse_incoming_envelope(self.bot, env_with_text, self.snapshot)
+        self.assertIsNotNone(parsed)
+        self.assertTrue(parsed.should_trigger)
+        self.assertEqual(parsed.event_name, "task_finished")
+        self.assertEqual(
+            parsed.prompt_text,
+            "[MC事件:任务结束] 跟随 Steve 的定时已到，已自动停止跟随，可自行决定是否继续跟随或切换其他行动。",
+        )
+
+        env_fallback = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "task_finished",
+                "data": {
+                    "action": "follow",
+                    "task_id": "550e8400-e29b-41d4-a716-446655440001",
+                    "status": "timeout",
+                    "tick": 12400,
+                    "target": "Alex",
+                    "reason": "external end_time reached",
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed_fb = parse_incoming_envelope(self.bot, env_fallback, self.snapshot)
+        self.assertIsNotNone(parsed_fb)
+        self.assertTrue(parsed_fb.should_trigger)
+        self.assertIn("[MC事件:任务结束]", parsed_fb.prompt_text)
+        self.assertIn("follow", parsed_fb.prompt_text)
+        self.assertIn("Alex", parsed_fb.prompt_text)
+        self.assertIn("timeout", parsed_fb.prompt_text)
+        self.assertIn("external end_time reached", parsed_fb.prompt_text)
+
 
 if __name__ == "__main__":
     unittest.main()

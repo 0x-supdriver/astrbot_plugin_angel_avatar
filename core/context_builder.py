@@ -247,6 +247,22 @@ def _format_non_chat_event(event_name: str, data: dict[str, Any]) -> str:
                 formatted.append(pname)
             return f"[MC事件:视野玩家变化] 16格视野内玩家: {', '.join(formatted)}"
         return "[MC事件:视野玩家变化] 16格视野内暂无其他玩家"
+    if event_name == "task_finished":
+        text = str(data.get("text") or "").strip()
+        if text:
+            return f"[MC事件:任务结束] {text}"
+        action = str(data.get("action") or "未知动作").strip()
+        status = str(data.get("status") or "completed").strip().lower()
+        target = str(data.get("target") or "").strip()
+        reason = str(data.get("reason") or "").strip()
+        detail = f"动作 {action}"
+        if target:
+            detail += f"（目标: {target}）"
+        detail += f" 已结束（状态: {status}"
+        if reason:
+            detail += f", 原因: {reason}"
+        detail += "）"
+        return f"[MC事件:任务结束] {detail}"
     return f"[MC事件:{event_name}] {json.dumps(data, ensure_ascii=False)}"
 
 
