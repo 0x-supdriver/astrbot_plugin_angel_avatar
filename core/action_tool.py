@@ -15,6 +15,7 @@ try:
 except ImportError:
     from bridge.action_dispatcher import ActionDispatcher, ActionValidationError
 from .cross_platform import resolve_target_bot_id
+from .platform_utils import is_avatar_platform_event
 
 
 def _mc_action_schema() -> dict[str, Any]:
@@ -157,7 +158,7 @@ class McActionTool(FunctionTool[AstrAgentContext]):
         if event is None:
             return json.dumps({"ok": False, "error": "缺少事件上下文"}, ensure_ascii=False)
 
-        is_mc = event.get_platform_name() == "angelavatar"
+        is_mc = is_avatar_platform_event(event)
         if is_mc:
             astrbot_id = str(
                 event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""

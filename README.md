@@ -45,6 +45,10 @@
    - **优先级调度器**：`chat > death > damage > other`，玩家 `chat` 到达时自动丢弃积压的低优状态事件，连续受击自动合并，配合看门狗兜底防止回合卡死。
    - **高/低水位上下文裁剪与时效淘汰**：`on_llm_request` 自动按时间淘汰过期游戏事件（`[MC事件:*]` 默认 180s、`[MC聊天]` 默认 900s），并采用 `12 -> 6` 轮高/低水位迟滞裁剪与旧轮次 `think`/冗余工具结果压缩，既防止长时运行 Token 膨胀，又保护 LLM 前缀缓存命中率。
    - **工具兼容与静默兜底**：`mc_action` 同时兼容嵌套 `args` 与 LLM 扁平顶层参数写法；当玩家 `chat` 轮次未调用有效 `say` 时，自动将最终纯文本回复兜底转发至游戏公屏，杜绝动作轮静默。
+8. **AstrBot 定时任务与主动消息投递**
+   - 统一识别 `angelavatar` 合成事件与 AstrBot `cron` / `future_task` 唤醒事件：cron 唤醒会沿用会话对应的假人身份执行 `mc_action` / `query_avatar_state`，不再被误判为普通 IM 会话拒绝。
+   - 注册名为 `angelavatar` 的虚拟平台实例，使 `send_message_to_user`、cron 投递等主动消息能定位到假人会话，并按 `forward_llm_reply_as_say` 配置转为游戏内 `say`（默认关闭，避免长状态报告刷屏；默认建议让模型显式调用 `mc_action(say)`）。
+   - `future_task` 创建/编辑/删除期间临时把事件发送者固定为假人 `astrbot_id`，保证假人能在后续 cron 唤醒里管理自己创建的定时任务。
 
 ---
 
@@ -76,7 +80,7 @@ pip install -r requirements.txt
 | `context_chat_ttl_sec` | `900` | 游戏聊天历史过期淘汰时间（秒，默认 15 分钟） |
 | `context_event_ttl_sec` | `180` | 受击/死亡/进出等高时效游戏事件过期淘汰时间（秒，默认 3 分钟） |
 | `bypass_angelheart` | `true` | 是否对假人事件隔离天使之心 |
-| `forward_llm_reply_as_say` | `false` | 是否把 LLM 额外输出的纯文本回复自动转为 `say` 动作 |
+| `forward_llm_reply_as_say` | `false` | 是否把 LLM 额外输出的纯文本回复自动转为 `say` 动作；同时控制 cron/主动消息能否回投游戏公屏（关闭时长报告不会刷屏，建议让模型显式 `mc_action(say)`） |
 | `auto_discover_bots` | `true` | 是否自动扫描 AstrBot 可用人格并生成默认 `astrbot_id` |
 | `available_astrbot_bots` | `[]` | 只读对照 JSON，实时展示检测到的可用机器人及其当前生效的 `astrbot_id` |
 | `bots` | `[]` | 假人实例绑定列表（服务器与插件全局唯一 `astrbot_id`，注意：**与假人背包绑定，随意切换会丢失物品**） |

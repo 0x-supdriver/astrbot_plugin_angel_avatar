@@ -44,6 +44,7 @@ from .core.event_factory import (
     sync_bot_persona,
 )
 from .core.event_scheduler import BotEventScheduler
+from .core.platform_utils import is_avatar_platform_event
 from .core.query_tool import QueryAvatarStateTool
 
 ANGEL_HEART_PLUGIN_NAME = "astrbot_plugin_angel_heart"
@@ -84,6 +85,7 @@ class AngelAvatarPlugin(Star):
         self._sync_lock = asyncio.Lock()
         self._idle_task: asyncio.Task[None] | None = None
         self._last_autonomous_at: dict[str, float] = {}
+        self._virtual_platform: Any = None
 
         # 首次启动若 ws_token 为空，自动生成高强度随机 Token 并持久化
         self._ensure_ws_token()
@@ -231,8 +233,44 @@ class AngelAvatarPlugin(Star):
         if cancelled:
             logger.debug(f"[angel_avatar] 假人 {astrbot_id} 断连，已取消 {cancelled} 个定时任务")
 
+    async def _send_proactive_text(self, astrbot_id: str, text: str) -> None:
+        """AstrBot 主动发送（send_message_to_user / cron 投递）到假人会话：按配置转为游戏内 say。"""
+        if not bool(self.config.get("forward_llm_reply_as_say", False)):
+            logger.debug(f"[angel_avatar] 主动消息发往假人 {astrbot_id}（未开启回复转 say，已忽略）: {text[:60]}")
+            return
+        await self._send_say_from_event(astrbot_id, text)
+
+    def _register_virtual_platform(self) -> None:
+        """把虚拟平台实例挂进 platform_manager，让 Context.send_message 能找到 angelavatar。"""
+        if self._virtual_platform is not None:
+            return
+        try:
+            from .core.platform_adapter import AngelAvatarPlatform
+
+            inst = AngelAvatarPlatform(self.context.get_event_queue(), self._send_proactive_text)
+            insts = self.context.platform_manager.platform_insts
+            if any(getattr(p.meta(), "id", None) == inst.meta().id for p in insts):
+                return
+            insts.append(inst)
+            self._virtual_platform = inst
+            logger.info("[angel_avatar] 已注册虚拟平台 angelavatar（支持主动消息/定时任务投递）")
+        except Exception as exc:
+            logger.warning(f"[angel_avatar] 虚拟平台注册失败（不影响核心功能）: {exc}")
+
+    def _unregister_virtual_platform(self) -> None:
+        inst, self._virtual_platform = self._virtual_platform, None
+        if inst is None:
+            return
+        try:
+            insts = self.context.platform_manager.platform_insts
+            if inst in insts:
+                insts.remove(inst)
+        except Exception:
+            pass
+
     @filter.on_astrbot_loaded()
     async def on_loaded(self) -> None:
+        self._register_virtual_platform()
         await self._refresh_registry_from_astrbot()
         self._check_global_whitelist_hint()
         try:
@@ -263,6 +301,7 @@ class AngelAvatarPlugin(Star):
                 pass
         self._idle_task = None
         self.event_scheduler.shutdown()
+        self._unregister_virtual_platform()
         await self.dispatcher.shutdown()
         if self._ws_server is not None:
             await self._ws_server.close()
@@ -469,12 +508,35 @@ class AngelAvatarPlugin(Star):
                 name for name in event.plugins_name if name != ANGEL_HEART_PLUGIN_NAME
             ]
 
+    @filter.on_using_llm_tool()
+    async def on_avatar_using_tool(self, event: AstrMessageEvent, tool: Any, tool_args: Any = None) -> None:
+        """future_task 创建/删除按“假人身份”记录创建者。
+
+        AstrBot 以 (umo, sender_id) 判定任务归属，而假人事件的 sender_id 随发言人/系统事件变化，
+        cron 唤醒事件则固定为会话 ID，导致假人删不掉自己建的任务。仅在 future_task 调用期间，
+        把该事件的 get_sender_id 临时固定为假人 astrbot_id（不影响天使之心/天使记忆对发言人的识别）。
+        """
+        if str(getattr(tool, "name", "") or "") != "future_task" or not is_avatar_platform_event(event):
+            return
+        astrbot_id = str(
+            event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""
+        ).strip()
+        if astrbot_id:
+            event.get_sender_id = lambda _bid=astrbot_id: _bid  # type: ignore[method-assign]
+
+    @filter.on_llm_tool_respond()
+    async def on_avatar_tool_respond(
+        self, event: AstrMessageEvent, tool: Any, tool_args: Any = None, tool_result: Any = None
+    ) -> None:
+        if str(getattr(tool, "name", "") or "") == "future_task":
+            event.__dict__.pop("get_sender_id", None)
+
     @filter.on_llm_request(priority=30)
     async def on_llm_request(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
         """为假人事件注入临时游戏状态与动作指南；为普通会话隐藏 mc_action 工具。"""
-        is_avatar = (
-            isinstance(event, AngelAvatarEvent)
-            or event.get_platform_name() == PLATFORM_NAME
+        is_avatar = isinstance(event, AngelAvatarEvent) or is_avatar_platform_event(event)
+        is_cron_avatar = is_avatar and not isinstance(event, AngelAvatarEvent) and (
+            event.get_platform_name() != PLATFORM_NAME
         )
         if not is_avatar:
             allow_query = can_im_query(event, self.config)
@@ -511,7 +573,9 @@ class AngelAvatarPlugin(Star):
         if bot is None:
             return
 
-        if req.func_tool is not None:
+        # 普通 MC 事件的回复已走 say，隐藏 send_message_to_user 防重复；
+        # cron/future_task 唤醒事件保留该工具（虚拟平台可投递）。
+        if req.func_tool is not None and not is_cron_avatar:
             req.func_tool.remove_tool("send_message_to_user")
 
         snapshot = self.registry.get_snapshot(astrbot_id)
