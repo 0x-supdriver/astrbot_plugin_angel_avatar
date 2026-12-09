@@ -146,7 +146,7 @@
     "description": "假人实例绑定列表（服务器和插件全局唯一 ID）",
     "type": "template_list",
     "default": [],
-    "hint": "每一项代表一个允许接入的假人实例。astrbot_id 默认由插件生成并在 MC 服务器与插件中全局唯一；注意：该 ID 与假人背包绑定，投入使用后切勿随意修改或切换，否则会丢失物品！修改后请同步模组配置中的 astrbot_id。",
+    "hint": "每一项代表一个允许接入的假人实例。astrbot_id 默认由插件生成并在 MC 服务器与插件中全局唯一；修改后请同步模组配置中的 astrbot_id。",
     "templates": {
       "bot": {
         "name": "假人实例",
@@ -156,7 +156,7 @@
             "description": "AstrBot 实例 ID（服务器与插件全局唯一）",
             "type": "string",
             "default": "",
-            "hint": "MC 服务器与 AstrBot 插件共用的全局唯一标识，须符合 MC 玩家 ID 规范（3~16 位英文字母、数字或下划线，不能含中文），留空将自动生成。警告：该 ID 与假人背包绑定，随意切换会丢失物品！"
+            "hint": "MC 服务器与 AstrBot 插件共用的全局唯一标识，须符合 MC 玩家 ID 规范（3~16 位英文字母、数字或下划线，不能含中文），留空将自动生成。"
           },
           "display_name": {
             "description": "显示名称",

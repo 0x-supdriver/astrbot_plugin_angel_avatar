@@ -272,9 +272,6 @@
         </div>
         <button class="btn btn-primary" type="button" onclick="addBotRow()">+ 新增假人实例</button>
       </div>
-      <div class="warn-box">
-        <strong>重要警告：</strong><code>astrbot_id</code> 与游戏内假人实体及<strong>假人背包/物品数据绑定</strong>，投入使用后切勿随意修改或切换，否则会导致假人原有背包物品无法找回/丢失！
-      </div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -612,17 +609,13 @@
       renderBotsTable();
     }
 
-    async function toggleEditBotId(idx) {
+    function toggleEditBotId(idx) {
       const bot = currentBots[idx];
       if (!bot) return;
       if (bot._editingId) {
         bot._editingId = false;
         renderBotsTable();
         return;
-      }
-      if (bot.astrbot_id) {
-        const ok = await askConfirm('警告：astrbot_id 与假人背包物品绑定，随意修改会导致原有背包物品丢失！确定要解锁编辑吗？', '解锁编辑');
-        if (!ok || currentBots[idx] !== bot) return;
       }
       bot._editingId = true;
       renderBotsTable();

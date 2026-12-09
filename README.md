@@ -39,7 +39,7 @@
    - **安全警告**：远程控制容易引发误操作或越权风险，请**仅对本人/可信管理员私聊**配置 `im_remote_action_whitelist`，切勿在公开群聊开放，以免造成游戏内物品损失或建筑破坏。
 6. **独立 WebUI 配置页与 Token / 前缀缓存监控**
    - 提供独立左侧导航配置页，支持 `ws_port` / `ws_token` 快捷管理与一键复制。
-   - 假人 `astrbot_id` 强制校验 Minecraft Java 版用户名规范（`[A-Za-z0-9_]{3,16}`），并提供编辑/锁定保护与背包绑定防误改提示。
+   - 假人 `astrbot_id` 强制校验 Minecraft Java 版用户名规范（`[A-Za-z0-9_]{3,16}`），并提供编辑/锁定保护。
    - 内置 **Token 消耗与前缀缓存监控卡片**，实时汇总输入/缓存/输出 Token、缓存命中率与各假人单轮耗时分布。
 7. **优先级事件调度与长稳上下文防膨胀治理**
    - **优先级调度器**：`chat > death > damage > other`，玩家 `chat` 到达时自动丢弃积压的低优状态事件，连续受击自动合并，配合看门狗兜底防止回合卡死。
@@ -83,7 +83,7 @@ pip install -r requirements.txt
 | `forward_llm_reply_as_say` | `false` | 是否把 LLM 额外输出的纯文本回复自动转为 `say` 动作；同时控制 cron/主动消息能否回投游戏公屏（关闭时长报告不会刷屏，建议让模型显式 `mc_action(say)`） |
 | `auto_discover_bots` | `true` | 是否自动扫描 AstrBot 可用人格并生成默认 `astrbot_id` |
 | `available_astrbot_bots` | `[]` | 只读对照 JSON，实时展示检测到的可用机器人及其当前生效的 `astrbot_id` |
-| `bots` | `[]` | 假人实例绑定列表（服务器与插件全局唯一 `astrbot_id`，注意：**与假人背包绑定，随意切换会丢失物品**） |
+| `bots` | `[]` | 假人实例绑定列表（服务器与插件全局唯一 `astrbot_id`） |
 
 ### 3. AstrBot 全局会话白名单注意
 
