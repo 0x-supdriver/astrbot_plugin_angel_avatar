@@ -139,10 +139,32 @@
     .stat-value { font-size: 20px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
     .stat-sub { font-size: 12px; color: var(--muted); }
     .stat-pill { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(22, 163, 74, 0.14); color: var(--ok); }
+    /* 插件页运行在 iframe sandbox 中（无 allow-modals），原生 confirm() 会被静默忽略，故自绘确认框 */
+    .modal-mask {
+      position: fixed; inset: 0; z-index: 98; display: flex; align-items: center; justify-content: center;
+      padding: 20px; background: rgba(15, 23, 42, 0.45);
+    }
+    .modal-mask[hidden] { display: none; }
+    .modal-box {
+      width: 100%; max-width: 460px; background: var(--card); color: var(--text);
+      border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+    }
+    .modal-text { font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
   </style>
 </head>
 <body>
   <div id="toast" class="toast"></div>
+  <div id="confirmMask" class="modal-mask" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="confirmText">
+      <div id="confirmText" class="modal-text"></div>
+      <div class="modal-actions">
+        <button id="confirmCancel" class="btn" type="button">取消</button>
+        <button id="confirmOk" class="btn btn-primary" type="button">确定</button>
+      </div>
+    </div>
+  </div>
   <div class="container">
     <div class="header">
       <div>
@@ -343,7 +365,7 @@
             </div>
           </label>
           <label for="imQueryWhitelist" style="margin-top: 6px;">跨端查询白名单（每行一个 UMO 或用户 ID，留空不限）</label>
-          <textarea id="imQueryWhitelist" placeholder="例如：&#10;1904905032&#10;default:FriendMessage:1904905032"></textarea>
+          <textarea id="imQueryWhitelist" placeholder="例如：&#10;&lt;你的QQ号&gt;&#10;default:FriendMessage:&lt;你的QQ号&gt;"></textarea>
         </div>
         <div class="field">
           <label class="switch-row">
@@ -451,6 +473,40 @@
       el._timer = setTimeout(() => { el.className = 'toast'; }, 3200);
     }
 
+    // 插件页 iframe 的 sandbox 未开放 allow-modals，window.confirm 会被浏览器直接忽略（返回 false），
+    // 因此这里用页面内自绘确认框替代，返回值同样是 Promise<boolean>。
+    let _confirmResolve = null;
+    function askConfirm(message, okText) {
+      const mask = document.getElementById('confirmMask');
+      const okBtn = document.getElementById('confirmOk');
+      document.getElementById('confirmText').textContent = message;
+      okBtn.textContent = okText || '确定';
+      mask.hidden = false;
+      okBtn.focus();
+      return new Promise((resolve) => { _confirmResolve = resolve; });
+    }
+
+    function closeConfirm(result) {
+      const mask = document.getElementById('confirmMask');
+      if (!mask || mask.hidden) return;
+      mask.hidden = true;
+      const resolve = _confirmResolve;
+      _confirmResolve = null;
+      if (resolve) resolve(result);
+    }
+
+    document.getElementById('confirmOk').addEventListener('click', () => closeConfirm(true));
+    document.getElementById('confirmCancel').addEventListener('click', () => closeConfirm(false));
+    document.getElementById('confirmMask').addEventListener('click', (e) => {
+      if (e.target === document.getElementById('confirmMask')) closeConfirm(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      const mask = document.getElementById('confirmMask');
+      if (!mask || mask.hidden) return;
+      if (e.key === 'Escape') closeConfirm(false);
+      if (e.key === 'Enter') closeConfirm(true);
+    });
+
     async function copyText(val, label) {
       if (!val) { showToast(label + ' 为空', true); return; }
       try {
@@ -473,7 +529,8 @@
     }
 
     async function regenerateToken() {
-      if (!confirm('确定要重新随机生成鉴权 Token 吗？生成后会立即生效，模组侧需同步更新 astrbot_token。')) return;
+      const ok = await askConfirm('确定要重新随机生成鉴权 Token 吗？生成后会立即生效，模组侧需同步更新 astrbot_token。', '重新生成');
+      if (!ok) return;
       try {
         const res = await apiPost('regenerate_token', {});
         if (res && res.ws_token) {
@@ -555,7 +612,7 @@
       renderBotsTable();
     }
 
-    function toggleEditBotId(idx) {
+    async function toggleEditBotId(idx) {
       const bot = currentBots[idx];
       if (!bot) return;
       if (bot._editingId) {
@@ -563,8 +620,9 @@
         renderBotsTable();
         return;
       }
-      if (bot.astrbot_id && !confirm('警告：astrbot_id 与假人背包物品绑定，随意修改会导致原有背包物品丢失！确定要解锁编辑吗？')) {
-        return;
+      if (bot.astrbot_id) {
+        const ok = await askConfirm('警告：astrbot_id 与假人背包物品绑定，随意修改会导致原有背包物品丢失！确定要解锁编辑吗？', '解锁编辑');
+        if (!ok || currentBots[idx] !== bot) return;
       }
       bot._editingId = true;
       renderBotsTable();
