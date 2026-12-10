@@ -206,6 +206,7 @@ class AvatarPanelAPI:
             )
 
         cp = cfg.get("cross_platform") if isinstance(cfg.get("cross_platform"), dict) else {}
+        tc = cfg.get("token_consumption") if isinstance(cfg.get("token_consumption"), dict) else {}
         return {
             "ws": {
                 "running": ws_server is not None,
@@ -224,6 +225,9 @@ class AvatarPanelAPI:
                 "bypass_angelheart": bool(cfg.get("bypass_angelheart", True)),
                 "forward_llm_reply_as_say": bool(cfg.get("forward_llm_reply_as_say", False)),
                 "auto_discover_bots": bool(cfg.get("auto_discover_bots", True)),
+                "token_consumption": {
+                    "surroundings_max_entities": int(tc.get("surroundings_max_entities", 16) or 16),
+                },
                 "cross_platform": {
                     "enable_im_query": bool(cp.get("enable_im_query", True)),
                     "im_query_whitelist": _clean_str_list(cp.get("im_query_whitelist")),
@@ -308,6 +312,15 @@ class AvatarPanelAPI:
             except (TypeError, ValueError):
                 return _err("冷却间隔必须为数字")
 
+            tc_in = cfg_in.get("token_consumption")
+            tc_in = tc_in if isinstance(tc_in, dict) else {}
+            try:
+                max_entities = int(tc_in.get("surroundings_max_entities", 16))
+            except (TypeError, ValueError):
+                return _err("状态查询实体上限必须为 1~64 的整数")
+            if not (1 <= max_entities <= 64):
+                return _err("状态查询实体上限必须为 1~64 的整数")
+
             cp_in = cfg_in.get("cross_platform")
             cp_in = cp_in if isinstance(cp_in, dict) else {}
 
@@ -351,6 +364,9 @@ class AvatarPanelAPI:
             cfg["bypass_angelheart"] = bool(cfg_in.get("bypass_angelheart", True))
             cfg["forward_llm_reply_as_say"] = bool(cfg_in.get("forward_llm_reply_as_say", False))
             cfg["auto_discover_bots"] = bool(cfg_in.get("auto_discover_bots", True))
+            cfg["token_consumption"] = {
+                "surroundings_max_entities": max_entities,
+            }
             cfg["cross_platform"] = {
                 "enable_im_query": bool(cp_in.get("enable_im_query", True)),
                 "im_query_whitelist": _clean_str_list(cp_in.get("im_query_whitelist")),

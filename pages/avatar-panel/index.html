@@ -226,6 +226,23 @@
       </div>
     </div>
 
+    <!-- Token 消耗相关配置 -->
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Token 消耗相关配置</h2>
+          <p class="card-sub">以下配置会影响 Token 消耗速率。</p>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="surroundingsMaxEntities">状态查询实体上限（条）</label>
+          <input id="surroundingsMaxEntities" type="number" min="1" max="64" step="1" placeholder="16" />
+          <span class="hint">实体包括玩家、掉落物、生物等。</span>
+        </div>
+      </div>
+    </div>
+
     <!-- 1. WS 与鉴权 Token -->
     <div class="card">
       <div class="card-head">
@@ -643,6 +660,8 @@
       document.getElementById('actionWindow').value = c.action_time_window_sec ?? 60;
       document.getElementById('eventRate').value = c.event_rate_limit_sec ?? 1.5;
       document.getElementById('damageCd').value = c.damage_cooldown_sec ?? 2.5;
+      const tc = c.token_consumption || {};
+      document.getElementById('surroundingsMaxEntities').value = tc.surroundings_max_entities ?? 16;
       document.getElementById('bypassAngelHeart').checked = c.bypass_angelheart !== false;
       document.getElementById('triggerSightPlayer').checked = !!c.trigger_on_sight_player;
       document.getElementById('forwardReplyAsSay').checked = !!c.forward_llm_reply_as_say;
@@ -761,6 +780,12 @@
         }
         if (aid) seenIds.add(aid);
       }
+      const maxEntitiesRaw = document.getElementById('surroundingsMaxEntities').value.trim();
+      const maxEntities = maxEntitiesRaw === '' ? 16 : Number(maxEntitiesRaw);
+      if (!Number.isInteger(maxEntities) || maxEntities < 1 || maxEntities > 64) {
+        showToast('状态查询实体上限必须为 1~64 的整数（留空默认 16）', true);
+        return;
+      }
       const payload = {
         config: {
           ws_host: document.getElementById('wsHost').value.trim() || '0.0.0.0',
@@ -773,6 +798,9 @@
           trigger_on_sight_player: document.getElementById('triggerSightPlayer').checked,
           forward_llm_reply_as_say: document.getElementById('forwardReplyAsSay').checked,
           auto_discover_bots: document.getElementById('autoDiscoverBots').checked,
+          token_consumption: {
+            surroundings_max_entities: maxEntities,
+          },
           cross_platform: {
             enable_im_query: document.getElementById('enableImQuery').checked,
             im_query_whitelist: document.getElementById('imQueryWhitelist').value.split('\n').map((s) => s.trim()).filter(Boolean),

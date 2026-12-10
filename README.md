@@ -79,6 +79,7 @@ pip install -r requirements.txt
 | `context_keep_turns` | `6` | 触发高水位裁剪后保留的最近轮数（保护前缀缓存） |
 | `context_chat_ttl_sec` | `900` | 游戏聊天历史过期淘汰时间（秒，默认 15 分钟） |
 | `context_event_ttl_sec` | `180` | 受击/死亡/进出等高时效游戏事件过期淘汰时间（秒，默认 3 分钟） |
+| `token_consumption.surroundings_max_entities` | `16` | 状态查询返回给 LLM 的实体条数上限（1~64）；实体包括玩家、掉落物、生物等 |
 | `bypass_angelheart` | `true` | 是否对假人事件隔离天使之心 |
 | `forward_llm_reply_as_say` | `false` | 是否把 LLM 额外输出的纯文本回复自动转为 `say` 动作；同时控制 cron/主动消息能否回投游戏公屏（关闭时长报告不会刷屏，建议让模型显式 `mc_action(say)`） |
 | `auto_discover_bots` | `true` | 是否自动扫描 AstrBot 可用人格并生成默认 `astrbot_id` |

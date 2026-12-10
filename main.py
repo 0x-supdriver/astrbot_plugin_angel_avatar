@@ -101,6 +101,7 @@ class AngelAvatarPlugin(Star):
         self._query_state_tool = QueryAvatarStateTool(
             dispatcher=self.dispatcher,
             allow_im_query=lambda ev: can_im_query(ev, self.config),
+            max_entities_getter=self._get_surroundings_max_entities,
         )
         self.context.add_llm_tools(self._mc_action_tool, self._query_state_tool)
 
@@ -131,6 +132,15 @@ class AngelAvatarPlugin(Star):
             return val if val > 0 else 60.0
         except (TypeError, ValueError):
             return 60.0
+
+    def _get_surroundings_max_entities(self) -> int:
+        group = self.config.get("token_consumption")
+        raw = group.get("surroundings_max_entities", 16) if isinstance(group, dict) else 16
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            return 16
+        return max(1, min(64, val))
 
     def _save_config_if_supported(self) -> None:
         save_fn = getattr(self.config, "save_config", None)

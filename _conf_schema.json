@@ -84,6 +84,19 @@
     "default": 180,
     "hint": "受击/死亡/进出/视野等高时效 [MC事件] 超过该秒数自动淘汰（默认 180 秒=3 分钟，0 表示不按时间淘汰），当前血量位置均由实时快照提供。"
   },
+  "token_consumption": {
+    "description": "Token 消耗相关配置",
+    "type": "object",
+    "hint": "以下配置会影响 Token 消耗速率。",
+    "items": {
+      "surroundings_max_entities": {
+        "description": "状态查询实体上限（条）",
+        "type": "int",
+        "default": 16,
+        "hint": "实体包括玩家、掉落物、生物等。"
+      }
+    }
+  },
   "cross_platform": {
     "description": "[跨端联动] QQ / IM 跨端查询与远程动作",
     "type": "object",
