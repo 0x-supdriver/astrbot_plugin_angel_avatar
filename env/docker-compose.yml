@@ -1,0 +1,32 @@
+name: astrbot-dev
+
+# 开发用 AstrBot（astrbot-dev）：直接跑本仓库代码 + data_dev 数据目录。
+# 用法（在本文件所在目录）：
+#   docker compose up -d
+#   docker compose restart
+#   docker compose logs -f
+services:
+  astrbot-dev:
+    image: bluefish-astrbot:4.29.4
+    container_name: astrbot-dev
+    restart: always
+    working_dir: /AstrBot
+    command: ["python", "main.py"]
+    environment:
+      - TZ=Asia/Shanghai
+    ports:
+      # 宿主机 6186 -> 容器 6185（dev WebUI）
+      - "6186:6185"
+      # 天使化身插件 WS（dev 配置里用 6199）
+      - "6199:6199"
+    volumes:
+      # 本仓库根目录即插件目录
+      - ..:/AstrBot/data/plugins/astrbot_plugin_angel_avatar
+      - ../../data_dev:/AstrBot/data
+    networks:
+      - astrbot_network
+
+networks:
+  astrbot_network:
+    external: true
+    name: bluefish_astrbot_network
