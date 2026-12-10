@@ -394,6 +394,7 @@ def format_avatar_system_instruction(
         "- `mc_action` 支持 `actions`（立即投递给模组任务队列，可选 `start_time`/`end_time` tick）与 `schedule`（插件侧定时 `delay_sec`/`at_sec`，上限 "
         f"{max_window_sec} 秒）。\n"
         "- 请留意 `[当前游戏状态]` 中的 `动作运行态` 与 `最近完成任务`（如 `failed` 及原因）；不需要行动时可不调用工具。\n"
+        "- **不要没活硬找活**：没有明确的玩家请求或正在进行的任务时，不要为了显得忙碌而主动找事、不要凭空发起行动或催促玩家，保持待命即可。\n"
         "- 调用完包含 `say` 的 `mc_action` 后，最终文本输出只需极简确认（如「已执行」），不要重复复述状态或写长段总结，以尽快结束本回合释放下一条消息。\n"
     )
     if capabilities_text:
