@@ -12,7 +12,6 @@ from .protocol import (
     MSG_BATCH,
     MSG_EVENT,
     MSG_HEARTBEAT,
-    MSG_QUERY_RESULT,
     MSG_STATE_REPORT,
     Envelope,
     ProtocolError,
@@ -68,10 +67,6 @@ class BridgeEnvelopeHandler:
                 direction=DIR_S2C,
             )
             await conn.send_text(reply.to_json())
-            return
-
-        if env.type == MSG_QUERY_RESULT:
-            self.dispatcher.handle_query_result(astrbot_id, env.payload)
             return
 
         if env.type == MSG_BATCH:

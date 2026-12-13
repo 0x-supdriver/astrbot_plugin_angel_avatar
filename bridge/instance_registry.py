@@ -116,6 +116,8 @@ class WorldSnapshot:
                 self.extra_states["inventory_meta"] = {
                     k: data[k] for k in ("armor", "off_hand") if k in data
                 }
+            else:
+                self.extra_states.pop("inventory_meta", None)
         elif kind_l == "entities":
             entities = data.get("entities") if isinstance(data.get("entities"), list) else []
             self.nearby_entities = [dict(e) if isinstance(e, dict) else e for e in entities]
@@ -247,6 +249,7 @@ class WorldSnapshot:
         *,
         done_ttl_sec: float = 60.0,
         now_ts: float | None = None,
+        max_entities: int = 16,
     ) -> str:
         """压缩为省 token 的当前世界状态与运行态文本块。"""
         lines: list[str] = []
@@ -330,8 +333,9 @@ class WorldSnapshot:
             lines.append(f"- 世界环境: {' '.join(env_parts)}".strip())
 
         if self.nearby_entities:
+            ent_limit = max(1, int(max_entities))
             compact_entities = []
-            for ent in self.nearby_entities[:8]:
+            for ent in self.nearby_entities[:ent_limit]:
                 if not isinstance(ent, dict):
                     continue
                 name = ent.get("name") or ent.get("type") or "unknown"
@@ -339,6 +343,9 @@ class WorldSnapshot:
                 dist = ent.get("dist")
                 ex, ey, ez = ent.get("x"), ent.get("y"), ent.get("z")
                 suffix = []
+                euuid = str(ent.get("uuid") or "").strip()
+                if euuid:
+                    suffix.append(f"id:{euuid[:8]}")
                 if ch:
                     suffix.append(ch)
                 if ch == "FAKE_PLAYER" and ent.get("player_id"):
@@ -355,16 +362,35 @@ class WorldSnapshot:
                 rs = ent.get("radial_speed")
                 if isinstance(rs, (int, float)) and abs(rs) >= 0.01:
                     suffix.append(f"径向:{rs:+.2f}")
+                ts = ent.get("tangential_speed")
+                if isinstance(ts, (int, float)) and abs(ts) >= 0.01:
+                    suffix.append(f"切向:{ts:+.2f}")
+                vs = ent.get("vertical_speed")
+                if isinstance(vs, (int, float)) and abs(vs) >= 0.01:
+                    suffix.append(f"垂直:{vs:+.2f}")
                 mh = _strip_ns(ent.get("main_hand"))
                 oh = _strip_ns(ent.get("off_hand"))
                 if mh:
                     suffix.append(f"主手:{mh}")
                 if oh:
                     suffix.append(f"副手:{oh}")
+                equip = ent.get("equipment")
+                if isinstance(equip, dict) and equip:
+                    eq_parts = [
+                        f"{slot}={_strip_ns(val)}"
+                        for slot, val in equip.items()
+                        if _strip_ns(val) and _strip_ns(val) not in ("air", "empty")
+                    ]
+                    if eq_parts:
+                        suffix.append(f"装备:{'/'.join(eq_parts)}")
                 if ent.get("blocked"):
                     suffix.append("遮挡")
                 if ent.get("sneaking"):
                     suffix.append("潜行")
+                if ent.get("baby"):
+                    suffix.append("幼年")
+                if ent.get("tamed"):
+                    suffix.append("已驯服")
                 if ent.get("angry"):
                     suffix.append("激怒")
                 if ent.get("charged"):
@@ -373,13 +399,74 @@ class WorldSnapshot:
                     suffix.append("蓄爆")
                 if ent.get("stared_at"):
                     suffix.append("被注视")
-                if isinstance(ent.get("fuse_ticks"), int):
+                tuuid = str(ent.get("target_uuid") or "").strip()
+                if tuuid:
+                    suffix.append(f"目标:{tuuid[:8]}")
+                if isinstance(ent.get("size"), int) and not isinstance(ent.get("size"), bool):
+                    suffix.append(f"体型:{ent['size']}")
+                if isinstance(ent.get("fuse_ticks"), int) and not isinstance(ent.get("fuse_ticks"), bool):
                     suffix.append(f"引信:{ent['fuse_ticks']}t")
+                if isinstance(ent.get("dragon_phase"), int) and not isinstance(ent.get("dragon_phase"), bool):
+                    suffix.append(f"阶段:{ent['dragon_phase']}")
+                if ch == "VEHICLE":
+                    if ent.get("empty"):
+                        suffix.append("空载")
+                    passengers = ent.get("passengers")
+                    if isinstance(passengers, list) and passengers:
+                        p_ids = [str(p)[:8] for p in passengers if str(p).strip()]
+                        if p_ids:
+                            suffix.append(f"乘客:[{','.join(p_ids)}]")
+                if ch == "AREA_EFFECT_CLOUD":
+                    if isinstance(ent.get("radius"), (int, float)):
+                        suffix.append(f"半径:{ent['radius']:.1f}")
+                    effects = ent.get("effects")
+                    if isinstance(effects, list) and effects:
+                        eff_names = [_strip_ns(e) for e in effects if _strip_ns(e)]
+                        if eff_names:
+                            suffix.append(f"效果:{','.join(eff_names)}")
+                    rem = ent.get("remaining_ticks")
+                    if isinstance(rem, int) and not isinstance(rem, bool):
+                        suffix.append("剩余:无限" if rem < 0 else f"剩余:{rem}t")
                 if ch == "ITEM" and ent.get("item"):
                     suffix.append(f"{_strip_ns(ent['item'])}x{ent.get('count', 1)}")
                 compact_entities.append(f"{name}({', '.join(suffix)})" if suffix else str(name))
             if compact_entities:
-                lines.append(f"- 附近实体: {', '.join(compact_entities)}")
+                extra_cnt = (
+                    f" …(共{len(self.nearby_entities)}个)"
+                    if len(self.nearby_entities) > ent_limit
+                    else ""
+                )
+                lines.append(f"- 附近实体: {', '.join(compact_entities)}{extra_cnt}")
+
+        inv_meta = self.extra_states.get("inventory_meta")
+        if isinstance(inv_meta, dict) and inv_meta.get("armor"):
+            armor_raw = inv_meta["armor"]
+            armor_parts: list[str] = []
+            if isinstance(armor_raw, dict):
+                for slot_name, val in armor_raw.items():
+                    if isinstance(val, dict):
+                        aid = _strip_ns(val.get("id") or val.get("item") or "")
+                        acnt = val.get("count", 1)
+                        if aid and aid not in ("air", "empty") and acnt:
+                            armor_parts.append(f"{slot_name}={aid}")
+                    else:
+                        aid = _strip_ns(val)
+                        if aid and aid not in ("air", "empty"):
+                            armor_parts.append(f"{slot_name}={aid}")
+            elif isinstance(armor_raw, list):
+                for entry in armor_raw:
+                    if isinstance(entry, dict):
+                        aid = _strip_ns(entry.get("id") or entry.get("item") or "")
+                        acnt = entry.get("count", 1)
+                        if aid and aid not in ("air", "empty") and acnt:
+                            slot_label = entry.get("slot")
+                            armor_parts.append(f"{slot_label}={aid}" if slot_label is not None else aid)
+                    else:
+                        aid = _strip_ns(entry)
+                        if aid and aid not in ("air", "empty"):
+                            armor_parts.append(aid)
+            if armor_parts:
+                lines.append(f"- 护甲装备: {', '.join(armor_parts)}")
 
         if self.inventory:
             compact_inv = []
@@ -391,11 +478,11 @@ class WorldSnapshot:
                 # 若上方已输出快捷栏，则跳过 0..8 槽位避免整行重复
                 if skip_hotbar and isinstance(slot, int) and (0 <= slot <= 8 or slot in hotbar_slots_shown):
                     continue
-                item_id = _strip_ns(item.get("id") or item.get("item") or "empty")
+                item_id = _strip_ns(item.get("id") or item.get("item") or "")
                 count = item.get("count", 1)
+                if not item_id or item_id in ("air", "empty") or (isinstance(count, (int, float)) and count <= 0):
+                    continue
                 compact_inv.append(f"[{slot}]{item_id}x{count}")
-                if len(compact_inv) >= 10:
-                    break
             if compact_inv:
                 label = "背包(非快捷栏)" if skip_hotbar else "快捷栏/背包"
                 lines.append(f"- {label}: {', '.join(compact_inv)}")

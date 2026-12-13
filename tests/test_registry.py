@@ -188,7 +188,7 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("快捷栏(当前槽0): [0]diamond_swordx1", full_summary)
         self.assertIn("背包(非快捷栏): [9]cooked_beefx16", full_summary)
         self.assertNotIn("[0]diamond_swordx1, [9]", full_summary)
-        self.assertIn("Steve(PLAYER, 3.5m, @(12.0,64.0,-4.0), 潜行)", full_summary)
+        self.assertIn("Steve(id:u1, PLAYER, 3.5m, @(12.0,64.0,-4.0), 潜行)", full_summary)
 
         # 新快照缺失可选字段（sneaking）时整体替换，不能沿用旧值
         snap.apply_state_report(
@@ -198,11 +198,109 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("潜行", snap.format_compact_summary())
 
-        # 空列表清空缓存
-        snap.apply_state_report("entities", {"radius": 16.0, "entities": []}, seq=8)
-        snap.apply_state_report("inventory", {"armor": [], "off_hand": {}, "items": []}, seq=9)
+        # 背包全量输出非空槽位（>10 格不截断）+ 护甲装备 + 跳过 air/count=0
+        full_inv_items = [
+            {"slot": 0, "id": "minecraft:diamond_sword", "count": 1},
+            {"slot": 9, "id": "minecraft:air", "count": 0},
+        ] + [
+            {"slot": slot, "id": f"minecraft:item_{slot}", "count": slot - 8}
+            for slot in range(10, 36)
+        ]
+        snap.apply_state_report(
+            "inventory",
+            {
+                "armor": {
+                    "head": "minecraft:diamond_helmet",
+                    "chest": "minecraft:iron_chestplate",
+                    "legs": "minecraft:air",
+                },
+                "items": full_inv_items,
+            },
+            seq=8,
+        )
+        inv_summary = snap.format_compact_summary()
+        self.assertIn("护甲装备: head=diamond_helmet, chest=iron_chestplate", inv_summary)
+        self.assertNotIn("legs=", inv_summary)
+        self.assertNotIn("[9]air", inv_summary)
+        self.assertIn("[10]item_10x2", inv_summary)
+        self.assertIn("[35]item_35x27", inv_summary)
+
+        # entities 1.2.0-beta 扩展通道字段与 max_entities 上限提示
+        snap.apply_state_report(
+            "entities",
+            {
+                "radius": 16.0,
+                "entities": [
+                    {
+                        "uuid": "11111111-aaaa",
+                        "channel": "PLAYER",
+                        "name": "Alex",
+                        "dist": 4.0,
+                        "tangential_speed": 0.12,
+                        "vertical_speed": -0.08,
+                        "equipment": {"head": "minecraft:netherite_helmet", "feet": "minecraft:diamond_boots"},
+                    },
+                    {
+                        "uuid": "22222222-bbbb",
+                        "channel": "HOSTILE",
+                        "name": "Slime",
+                        "dist": 5.5,
+                        "baby": True,
+                        "tamed": False,
+                        "target_uuid": "11111111-aaaa",
+                        "size": 3,
+                    },
+                    {
+                        "uuid": "33333333-cccc",
+                        "channel": "AREA_EFFECT_CLOUD",
+                        "name": "Cloud",
+                        "dist": 2.0,
+                        "radius": 3.0,
+                        "effects": ["minecraft:poison"],
+                        "remaining_ticks": 80,
+                    },
+                    {
+                        "uuid": "44444444-dddd",
+                        "channel": "VEHICLE",
+                        "name": "Boat",
+                        "dist": 6.0,
+                        "empty": False,
+                        "passengers": ["11111111-aaaa"],
+                    },
+                    {
+                        "uuid": "55555555-eeee",
+                        "channel": "ENDER_DRAGON",
+                        "name": "Dragon",
+                        "dist": 14.0,
+                        "dragon_phase": 2,
+                    },
+                ],
+            },
+            seq=8,
+        )
+        ent_summary = snap.format_compact_summary(max_entities=16)
+        self.assertIn("切向:+0.12", ent_summary)
+        self.assertIn("垂直:-0.08", ent_summary)
+        self.assertIn("装备:head=netherite_helmet/feet=diamond_boots", ent_summary)
+        self.assertIn("幼年", ent_summary)
+        self.assertIn("目标:11111111", ent_summary)
+        self.assertIn("体型:3", ent_summary)
+        self.assertIn("半径:3.0", ent_summary)
+        self.assertIn("效果:poison", ent_summary)
+        self.assertIn("剩余:80t", ent_summary)
+        self.assertIn("乘客:[11111111]", ent_summary)
+        self.assertIn("阶段:2", ent_summary)
+
+        limited_summary = snap.format_compact_summary(max_entities=2)
+        self.assertIn("…(共5个)", limited_summary)
+        self.assertNotIn("Dragon", limited_summary)
+
+        # 空列表清空缓存，且缺失 armor 时清除旧 inventory_meta
+        snap.apply_state_report("entities", {"radius": 16.0, "entities": []}, seq=9)
+        snap.apply_state_report("inventory", {"items": []}, seq=10)
         self.assertEqual(snap.nearby_entities, [])
         self.assertEqual(snap.inventory, [])
+        self.assertNotIn("护甲装备", snap.format_compact_summary())
 
         # 重连注册连接后应重置 seq 水位，允许重启后的 mod 从 seq=1 上报
         async def _noop_send(_: str) -> None:

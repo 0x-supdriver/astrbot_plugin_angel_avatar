@@ -638,6 +638,7 @@ class AngelAvatarPlugin(Star):
                 bot,
                 recent_event_ttl_sec=event_ttl,
                 exclude_latest_event=True,
+                max_entities=self._get_surroundings_max_entities(),
             )
 
         already_has_snapshot = any(

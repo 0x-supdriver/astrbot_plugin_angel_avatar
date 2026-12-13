@@ -209,7 +209,7 @@ class ContextBuilderTests(unittest.TestCase):
             seq=2,
         )
         summary = self.snapshot.format_compact_summary()
-        self.assertIn("Steve(PLAYER, 3.5m, 面朝:0°, 径向:-0.12, 主手:poppy, 潜行)", summary)
+        self.assertIn("Steve(id:00000000, PLAYER, 3.5m, 面朝:0°, 径向:-0.12, 主手:poppy, 潜行)", summary)
 
         sys_prompt = format_avatar_system_instruction(self.bot, 60)
         self.assertIn("emote", sys_prompt)

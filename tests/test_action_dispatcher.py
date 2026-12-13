@@ -197,56 +197,6 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
             [{"action": "emote", "args": {"anim": "wave"}}],
         )
 
-    async def test_query_state_roundtrip_and_validation(self) -> None:
-        async def _send_text(raw: str) -> None:
-            env = json.loads(raw)
-            if env["type"] == "query":
-                req_id = env["payload"]["request_id"]
-                target = env["payload"]["target"]
-                asyncio.get_running_loop().call_soon(
-                    self.dispatcher.handle_query_result,
-                    "bot_001",
-                    {
-                        "request_id": req_id,
-                        "target": target,
-                        "ok": True,
-                        "data": {"entities": [{"name": "Zombie", "type": "minecraft:zombie", "dist": 4.2}]},
-                    },
-                )
-
-        async def _close(_code: int, _reason: str) -> None:
-            return None
-
-        await self.registry.register_connection(
-            LiveConnection(astrbot_id="bot_001", send_text=_send_text, close_ws=_close)
-        )
-
-        res = await self.dispatcher.query_state(
-            astrbot_id="bot_001",
-            target="entities",
-            params={"radius": 12.0},
-            timeout_sec=2.0,
-        )
-        self.assertTrue(res["ok"])
-        self.assertEqual(res["data"]["entities"][0]["name"], "Zombie")
-        self.assertIn("Zombie(4.2m)", self.registry.get_snapshot("bot_001").format_compact_summary())
-
-        # 超出半径应报错
-        with self.assertRaises(ActionValidationError):
-            await self.dispatcher.query_state(
-                astrbot_id="bot_001",
-                target="entities",
-                params={"radius": 50.0},
-            )
-
-        # 旧名称 surroundings 不再支持
-        with self.assertRaises(ActionValidationError):
-            await self.dispatcher.query_state(
-                astrbot_id="bot_001",
-                target="surroundings",
-                params={"radius": 8.0},
-            )
-
     def test_flattened_and_nested_args_equivalence(self) -> None:
         flat_tasks, flat_jobs = validate_action_payload(
             actions=[

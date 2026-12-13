@@ -15,9 +15,10 @@
 - **防抢占与占用状态区分**：
   - M2B 按 `astrbot_id` 原子占用、健康旧连接优先：已有连接时直接拒绝新连接（`auth_result` 返回 `ok=false, error="already_connected"`），不重置旧快照 `seq`、不断开旧连接、不触发旧会话清理；
   - B2M 独立识别模组返回的 `HTTP 409`（已被占用）与 `HTTP 401/403`（凭据错误），在配置页分开提示并退避重试。
-- **实体感知协议迁移至 `entities`**（破坏性变更，移除旧 `surroundings`）：
-  - `state_report.kind`、`query.target`、`query_result.target` 统一迁移为 `entities`（半径 1~24，默认 16 格），普通 `periodic` 快照静默覆盖缓存（空列表清空、缺失可选字段不沿用旧值）不唤醒 LLM；
-  - 适配 `1.2.0-beta` 实体扩展字段（`uuid`、`channel`、`facing_deg`、`radial_speed`/`tangential_speed`/`vertical_speed`、活体/玩家/假人/特殊实体附加字段），并在 `system_prompt` 中同步更新字段语义说明，避免与模组版本不一致。
+- **实体感知协议迁移至 `entities` 与 `query` 通道精简**（破坏性变更，移除旧 `surroundings` 与 WS 实时 `query` RPC）：
+  - `state_report.kind` 统一迁移为 `entities`（默认半径 16 格），普通 `periodic` 快照静默覆盖缓存（空列表清空、缺失可选字段不沿用旧值）不唤醒 LLM；
+  - 清理底层 WS `query` / `query_result` 协议帧与 `query_compact`，`query_avatar_state` 收口为纯本地缓存摘要查询（`summary`，0 网络往返），同时 `WorldSnapshot.format_compact_summary()` 改为**全量输出背包非空槽位**（不再截断为 10 格）、补齐穿戴护甲装备及 `1.2.0-beta` `entities` 完整通道字段（`uuid`、`equipment`、`tangential_speed`/`vertical_speed`、`baby`/`tamed`/`target_uuid`、`size`、`dragon_phase`、`VEHICLE`、`AREA_EFFECT_CLOUD` 等），并统一受 `token_consumption.surroundings_max_entities`（1~64，默认 16）控制实体展示上限；
+  - 同步更新 `system_prompt` 中 `entities` 字段语义说明与查询指引，避免与模组版本不一致。
 - **任务运行态与完成回执协议（`runtime` + `task_finished` / `task_ack`，破坏性变更）**：
   - `runtime` 改为完整可覆盖快照（移除 `done`、`active_targets` 及 `start_time`/`end_time`/`timeout_ticks`，缺失 `cooldowns` 时清空；`target_uuid` 仅关联最新 `entities[].uuid`）；
   - `mc_action` 移除并拒绝 `start_time`/`end_time`/`timeout_ticks`（含 `0`），返回值新增 `request_id` 与 `dispatched_only: true`，明确区分已投递与执行成功；保留 `schedule` 与 `args.queue`/`args.preempt`/`duration_ticks`；
@@ -26,7 +27,7 @@
   - 移除已下线的 `sight_player` 事件及 `trigger_on_sight_player` 配置项；
   - `damage.nearby` 仅用于当次受击提示，不再写回 `nearby_entities` 避免覆盖完整 `entities` 缓存。
 - **可选监听路径 `ws_path`**（默认 `/`）：方便在外部反向代理下挂载子路径（如 `/angelavatar`）。
-- **状态查询实体上限可配置**：新增 `token_consumption.surroundings_max_entities`（1~64，默认 16）。
+- **状态摘要实体上限可配置**：新增 `token_consumption.surroundings_max_entities`（1~64，默认 16）。
 - **文档补充**：在 `README.md` 新增 Caddy / Nginx 反代模板与 Docker `127.0.0.1:6199:6199` 安全映射示例。
 
 ### 优化

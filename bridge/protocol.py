@@ -22,8 +22,6 @@ MSG_AUTH = "auth"
 MSG_AUTH_RESULT = "auth_result"
 MSG_HEARTBEAT = "heartbeat"
 MSG_ACTION = "action"
-MSG_QUERY = "query"
-MSG_QUERY_RESULT = "query_result"
 MSG_STATE_REPORT = "state_report"
 MSG_EVENT = "event"
 MSG_ERROR = "error"
@@ -48,8 +46,6 @@ VALID_TYPES = frozenset(
         MSG_AUTH_RESULT,
         MSG_HEARTBEAT,
         MSG_ACTION,
-        MSG_QUERY,
-        MSG_QUERY_RESULT,
         MSG_STATE_REPORT,
         MSG_EVENT,
         MSG_ERROR,

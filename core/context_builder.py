@@ -354,10 +354,11 @@ def format_temp_world_context(
     recent_event_ttl_sec: float = 180.0,
     now_ts: float | None = None,
     exclude_latest_event: bool = False,
+    max_entities: int = 16,
 ) -> str:
     """生成写入 extra_user_content_parts 的临时动态游戏环境与运行态上下文（不含稳定能力集，保护前缀缓存）。"""
     parts = [f"[化身身份] astrbot_id={bot.astrbot_id} 名称={bot.display_name}"]
-    parts.append(snapshot.format_compact_summary())
+    parts.append(snapshot.format_compact_summary(max_entities=max_entities))
     if snapshot.recent_events:
         now = now_ts if now_ts is not None else time.time()
         ev_list = list(snapshot.recent_events)
@@ -400,15 +401,13 @@ def format_avatar_system_instruction(
         "  - 所有需要让玩家在游戏公屏看到的话（包括动作执行后的简短反馈）**必须**放进 `mc_action` 的 `say` 动作中（可在同一次 `actions` 批次末尾附带 `say`）。\n"
         "  - `emote` 是表达情绪的绝佳方式，**可与 `say` 在同一批 `actions` 中同时执行**（例如边做动作边说话），请在合适情绪下自然配合使用。\n"
         "  - 模组支持 `use_item(hold_ticks)`（拉弓/蓄弩/举盾/喝药水/三叉戟）、`wander(anchor=\"home\")`（围绕家巡回）及 `0..35` 全背包槽位；其中 `eat`/`eat_slot` 会真实等待进食完成。\n"
-        "  - 遇到普通打招呼、闲聊或当前上下文已有答案的问题，请**直接调用一次 `mc_action(actions=[{\"action\":\"say\",...}])` 回复**，不要先调用 `query_avatar_state` 查周围实体或背包。\n"
-        "  - `damage` 受击事件已内联当前血量、饱食、护甲与 8 格内附近实体，**无需再调用 `query_avatar_state`**，请直接用 `mc_action` 做出避险、反击或呼救反应。\n"
-        "  - 仅在玩家明确询问背包物品、远处未知目标或当前快照确实缺少关键信息时，才调用 `query_avatar_state`。\n"
-        "  - **严禁在单轮内用 `wait` + `query_avatar_state` 循环轮询**：下发 `mc_action` 后若需等待动作完成或外界变化，请直接结束本回合，不要反复等待与查询拉长单轮上下文。\n"
+        "  - `[当前游戏状态]` 已实时同步位置、生命、护甲装备、快捷栏、全量非空背包、世界环境、附近实体与运行态；遇到普通打招呼、闲聊、受击（已内联血量与 8 格内实体）或当前上下文已有答案的问题，请**直接调用 `mc_action`**，无需调用 `query_avatar_state`。\n"
+        "  - `query_avatar_state` 仅返回本地缓存的最新状态摘要（`summary`），适用于跨端查询或需要重新核对最新状态时；**严禁在单轮内用 `wait` + `query_avatar_state` 循环轮询**：下发 `mc_action` 后若需等待动作完成或外界变化，请直接结束本回合。\n"
         "- `mc_action` 支持 `actions`（立即投递给模组任务队列；**禁止传入 `start_time`/`end_time`/`timeout_ticks`**，可用 `args.queue`、`args.preempt` 与原语声明的 `duration_ticks`，建议小批投递以免挤占 10 条未确认回执配额）与 `schedule`（插件侧定时 `delay_sec`/`at_sec`，上限 "
         f"{max_window_sec} 秒）。工具返回 `ok=true` 仅代表已投递（对应 `request_id`），**不代表已执行成功**。\n"
         "- 请留意 `[当前游戏状态]` 中的 `动作运行态`（`runtime` 含 `running`/`queued`/可选 `cooldowns`，队列条目含 `task_id`/`action`/可选 `target_uuid`；`target_uuid` 仅关联最新 `entities[].uuid`，未命中时切勿沿用旧位置）与 `最近完成任务`（来自 `task_finished` 终态：`completed`/`failed`/`rejected`/`cancelled`/`preempted`/`skipped`，`follow` 定时结束仍为 `completed` 并可带 `finish_cause=timeout`；成功可带 `message`、失败/拒绝/中断可带 `reason`、原语返回数据在 `result` 对象中；仅 `notify=true` 时唤醒思考，拒绝等终态默认静默记录）；不需要行动时可不调用工具。\n"
         "- 调用完包含 `say` 的 `mc_action` 后，最终文本输出只需极简确认（如「已执行」），不要重复复述状态或写长段总结，以尽快结束本回合释放下一条消息。\n"
-        "- **实体感知字段说明（`entities` 快照与 `query_avatar_state(target=\"entities\", radius=1..24)`，默认半径 16 格）**：\n"
+        "- **实体感知字段说明（`entities` 主动同步快照，默认半径 16 格）**：\n"
         "  - 每次 `entities` 均为完整快照（空列表表示范围内无实体；缺失的可选字段表示当前无该状态，**切勿沿用旧快照的值**；原版物品/类型 ID 省略 `minecraft:`）。\n"
         "  - `uuid` 与大写 `channel`（`PLAYER`/`FAKE_PLAYER`/`HOSTILE`/`NEUTRAL`/`PASSIVE`/`GOLEM`/`ITEM`/`VEHICLE`/`PRIMED_TNT`/`AREA_EFFECT_CLOUD`/`ENDER_DRAGON`/`ARMOR_STAND`）：跨快照请用 `uuid` 关联，勿用 `name` 去重（真人与假人可同为 `type=player`，本模组假人通道为 `FAKE_PLAYER` 并附 `player_id`）；引用的 `uuid`（如 `target_uuid`/`passengers`）可能超出本次返回配额。\n"
         "  - `facing_deg` ∈ `[-180, 180)`：实体相对「正对假人」的水平偏角，正值沿 MC yaw 增大方向，`0` 为正对、`-180` 为背对（生物取头部朝向，其余取实体 yaw；无视觉实体不可据此推断注视）。\n"

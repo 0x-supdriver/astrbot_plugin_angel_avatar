@@ -29,12 +29,12 @@
    - 同时构造与天使之魂兼容的 `event.angelheart_context`（含 `secretary_decision` 检索线索）并显式设置 `angelheart_prompt_rewritten = False`。
    - **冲突隔离**：使用 `MessageType.OTHER_MESSAGE`（避开天使之心的 `GROUP_MESSAGE | PRIVATE_MESSAGE` 群聊监听），并在处理链 `StarRequestSubStage` 阶段自动将 `astrbot_plugin_angel_heart` 从本合成事件的 `plugins_name` 列表中剔除，防止天使之心的防抖扣押、账本重写或长文转图拦截影响假人控制，从而实现与天使之心安全共存。
 4. **33 项动态能力集 + 本地自主本能层 + 统一动作/查询工具**
-   - 注册 `mc_action`（动作任务队列）与 `query_avatar_state`（按需主动查询）两个工具，不硬编码动作白名单，按 `astrbot_id` 动态缓存模组上报的 `state_report(kind="capabilities")` 并写入 `system_prompt` 命中前缀缓存。
+   - 注册 `mc_action`（动作任务队列）与 `query_avatar_state`（读取本地缓存状态摘要 `summary`）两个工具，不硬编码动作白名单，按 `astrbot_id` 动态缓存模组上报的 `state_report(kind="capabilities")` 并写入 `system_prompt` 命中前缀缓存。
    - 配套轻量化双端模组（客户端与服务端均需安装）支持 **Fox Model Loader（YSM 3D 模型）→ 2D 皮肤 → 内置皮肤**三级降级，内置 **3D A\* 寻路**、**坐船钓鱼**、**自适应放风筝/跳劈**、**低血量零延迟保命反射**以及 `telemetry.yml` 空闲退避降级，软兼容 TPA Anywhere、WarpUtils、Curios API 等生态模组。
    - **任务队列与运行态感知**：通过 `type="action"`（`s2c`）直接下发 `{"tasks": [...]}` 队列（含 `action`、`args`），并消费模组上报的 `state_report(kind="runtime")`（`running`/`queued`/可选 `cooldowns`）与带 `task_ack` 回执的 `task_finished` 终态事件回灌给 LLM。
    - 支持 **`schedule`**：插件侧相对延时（`delay_sec`）与绝对时间戳（`at_sec`，Unix 秒）定时投递，受 `action_time_window_sec`（可配置，默认 `60` 秒）强制校验。
 5. **QQ / IM 跨端状态查询与可选远程动作（带安全白名单）**
-   - `cross_platform.enable_im_query`（默认开启）：允许授权 IM 会话通过 `query_avatar_state`（支持 `summary` 缓存摘要及 8 类实时目标）查询假人在 MC 里的实时情况。
+   - `cross_platform.enable_im_query`（**默认关闭**）：开启后允许授权 IM 会话通过 `query_avatar_state` 查询假人在 MC 里的最新状态摘要（`summary`，零额外网络往返）。
    - `cross_platform.enable_im_remote_action`（**默认关闭**）：仅当开启且 `im_remote_action_whitelist` 非空并命中会话 UMO / 用户 ID 时，才允许在 IM 中远程调用 `mc_action`。
    - **安全警告**：远程控制容易引发误操作或越权风险，请**仅对本人/可信管理员私聊**配置 `im_remote_action_whitelist`，切勿在公开群聊开放，以免造成游戏内物品损失或建筑破坏。
 6. **独立 WebUI 配置页与 Token / 前缀缓存监控**
@@ -79,7 +79,7 @@ pip install -r requirements.txt
 | `context_keep_turns` | `6` | 触发高水位裁剪后保留的最近轮数（保护前缀缓存） |
 | `context_chat_ttl_sec` | `900` | 游戏聊天历史过期淘汰时间（秒，默认 15 分钟） |
 | `context_event_ttl_sec` | `180` | 受击/死亡/进出等高时效游戏事件过期淘汰时间（秒，默认 3 分钟） |
-| `token_consumption.surroundings_max_entities` | `16` | 状态查询返回给 LLM 的实体条数上限（1~64）；实体包括玩家、掉落物、生物等 |
+| `token_consumption.surroundings_max_entities` | `16` | 状态摘要展示给 LLM 的附近实体条数上限（1~64）；实体包括玩家、掉落物、生物等 |
 | `bypass_angelheart` | `true` | 是否对假人事件隔离天使之心 |
 | `forward_llm_reply_as_say` | `false` | 是否把 LLM 额外输出的纯文本回复自动转为 `say` 动作；同时控制 cron/主动消息能否回投游戏公屏（关闭时长报告不会刷屏，建议让模型显式 `mc_action(say)`） |
 | `auto_discover_bots` | `true` | 是否自动扫描 AstrBot 可用人格并生成默认 `astrbot_id` |

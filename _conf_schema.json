@@ -90,10 +90,10 @@
     "hint": "以下配置会影响 Token 消耗速率。",
     "items": {
       "surroundings_max_entities": {
-        "description": "状态查询实体上限（条）",
+        "description": "状态摘要附近实体上限（条）",
         "type": "int",
         "default": 16,
-        "hint": "实体包括玩家、掉落物、生物等。"
+        "hint": "状态摘要中展示给 LLM 的附近实体条数上限（1~64，默认 16），实体包括玩家、掉落物、生物等。"
       }
     }
   },
@@ -106,7 +106,7 @@
         "description": "允许 IM 会话只读查询 MC 假人状态（默认关闭）",
         "type": "bool",
         "default": false,
-        "hint": "默认关闭。开启后，授权 IM 会话可调用 query_avatar_state 实时询问假人在 MC 里的位置、血量、背包或周围环境；未开启时不会向普通 IM 会话注入跨端提示或工具。"
+        "hint": "默认关闭。开启后，授权 IM 会话可调用 query_avatar_state 查询假人在 MC 里的最新状态摘要（位置、血量、装备、全量背包与附近实体等）；未开启时不会向普通 IM 会话注入跨端提示或工具。"
       },
       "im_query_whitelist": {
         "description": "跨端查询白名单（UMO 或用户 ID）",

@@ -9,20 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .instance_registry import InstanceRegistry
-from .protocol import DIR_S2C, MSG_ACTION, MSG_QUERY, make_envelope
-
-QUERY_TARGETS = frozenset(
-    {
-        "pose",
-        "vitals",
-        "runtime",
-        "hands",
-        "hotbar",
-        "inventory",
-        "world_env",
-        "entities",
-    }
-)
+from .protocol import DIR_S2C, MSG_ACTION, make_envelope
 
 
 class ActionValidationError(ValueError):
@@ -203,7 +190,6 @@ class ActionDispatcher:
         self.registry = registry
         self.logger = logger
         self._bot_tasks: dict[str, set[asyncio.Task[Any]]] = {}
-        self._pending_queries: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     def _track_task(self, astrbot_id: str, task: asyncio.Task[Any]) -> None:
         bucket = self._bot_tasks.setdefault(astrbot_id, set())
@@ -235,82 +221,6 @@ class ActionDispatcher:
     async def shutdown(self) -> None:
         for astrbot_id in list(self._bot_tasks.keys()):
             await self.cancel_bot_tasks(astrbot_id)
-        for fut in list(self._pending_queries.values()):
-            if not fut.done():
-                fut.cancel()
-        self._pending_queries.clear()
-
-    def handle_query_result(self, astrbot_id: str, payload: dict[str, Any]) -> None:
-        """处理模组上行 query_result，按 request_id 唤醒对应异步查询。"""
-        request_id = str(payload.get("request_id") or "").strip()
-        if not request_id:
-            return
-        fut = self._pending_queries.pop(request_id, None)
-        if fut is not None and not fut.done():
-            fut.set_result(dict(payload))
-
-        if payload.get("ok") and isinstance(payload.get("data"), dict):
-            target = str(payload.get("target") or "").strip().lower()
-            if target:
-                self.registry.get_snapshot(astrbot_id).apply_state_report(
-                    target, payload["data"], seq=None
-                )
-
-    async def query_state(
-        self,
-        *,
-        astrbot_id: str,
-        target: str,
-        params: dict[str, Any] | None = None,
-        timeout_sec: float = 5.0,
-    ) -> dict[str, Any]:
-        """向在线假人发送统一主动查询请求并等待结果。"""
-        target_l = (target or "").strip().lower()
-        if target_l not in QUERY_TARGETS:
-            raise ActionValidationError(
-                f"不支持的查询 target '{target}'，允许值: {sorted(QUERY_TARGETS)}"
-            )
-
-        conn = self.registry.get_connection(astrbot_id)
-        if conn is None:
-            raise ActionValidationError(f"假人 '{astrbot_id}' 当前未连接（不在线）")
-
-        clean_params: dict[str, Any] = {}
-        if target_l == "entities" and params and params.get("radius") is not None:
-            radius_raw = params["radius"]
-            if not isinstance(radius_raw, (int, float)) or isinstance(radius_raw, bool):
-                raise ActionValidationError("entities.radius 必须为数字")
-            radius = float(radius_raw)
-            if not (1.0 <= radius <= 24.0):
-                raise ActionValidationError("entities.radius 必须在 1.0 ~ 24.0 之间")
-            clean_params["radius"] = radius
-
-        request_id = f"req_{uuid.uuid4().hex[:12]}"
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
-        self._pending_queries[request_id] = fut
-
-        env = make_envelope(
-            MSG_QUERY,
-            {
-                "request_id": request_id,
-                "target": target_l,
-                "params": clean_params,
-            },
-            direction=DIR_S2C,
-            msg_id=request_id,
-        )
-        try:
-            await conn.send_text(env.to_json())
-            return await asyncio.wait_for(fut, timeout=timeout_sec)
-        except asyncio.TimeoutError as exc:
-            self._pending_queries.pop(request_id, None)
-            raise ActionValidationError(
-                f"查询 {target_l} 超时（>{timeout_sec:.1f}s）"
-            ) from exc
-        except Exception:
-            self._pending_queries.pop(request_id, None)
-            raise
 
     async def _send_tasks_batch(self, astrbot_id: str, tasks: list[ActionTask]) -> str | None:
         conn = self.registry.get_connection(astrbot_id)
