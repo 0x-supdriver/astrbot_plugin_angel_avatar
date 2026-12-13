@@ -28,17 +28,7 @@ def _mc_action_schema() -> dict[str, Any]:
             },
             "args": {
                 "type": "object",
-                "description": "能力参数对象，严格遵循模组上报的 parameters 定义（如 move 使用 x/y/z/mode）",
-            },
-            "start_time": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "可选，MC 服务端 gameTime tick 开始时刻，0 表示立即执行",
-            },
-            "end_time": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "可选，MC 服务端 gameTime tick 截止强停时刻，0 表示不限时",
+                "description": "能力参数对象，严格遵循模组上报的 parameters 定义（可用 args.queue / args.preempt 及原语声明的 duration_ticks；禁止传入 start_time / end_time / timeout_ticks）",
             },
         },
         "required": ["action"],
@@ -63,16 +53,6 @@ def _mc_action_schema() -> dict[str, Any]:
             "args": {
                 "type": "object",
                 "description": "单条动作参数对象",
-            },
-            "start_time": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "可选，MC 服务端 gameTime tick 开始时刻",
-            },
-            "end_time": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "可选，MC 服务端 gameTime tick 截止时刻",
             },
             "actions": {
                 "type": "array",
@@ -144,9 +124,10 @@ class McActionTool(FunctionTool[AstrAgentContext]):
 
     name: str = "mc_action"
     description: str = (
-        "向当前 Minecraft 假人下发动作任务队列（预输入）。"
-        "可用能力与参数结构以上下文中模组实时上报的 [当前假人已启用能力] 为准；"
-        "支持立即投递动作列表（actions），也支持相对时间（delay_sec）与绝对时间（at_sec）定时任务（schedule）。"
+        "向当前 Minecraft 假人投递动作任务队列（返回 ok=true 仅代表已投递，不代表已执行成功）。"
+        "可用能力与参数以上下文中模组实时上报的 [当前假人已启用能力] 为准；"
+        "支持立即投递动作列表（actions，建议小批投递）与插件侧定时任务（schedule: delay_sec/at_sec）；"
+        "禁止传入 start_time / end_time / timeout_ticks。"
     )
     parameters: dict[str, Any] = field(default_factory=_mc_action_schema)
 

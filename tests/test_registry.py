@@ -105,22 +105,32 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "player_id": "angel_avatar_001",
                     "tick": 1200,
-                    "running": [{"action": "move", "end_time": 1300}],
-                    "queued": [{"action": "say", "start_time": 1250}],
-                    "done": [
-                        {"action": "look_at", "status": "completed", "tick": 1190},
-                        {"action": "emote", "status": "failed", "tick": 1195, "reason": "Fox 播放失败"},
-                    ],
+                    "running": [{"task_id": "t1", "action": "move"}],
+                    "queued": [{"task_id": "t2", "action": "say"}],
                     "cooldowns": {"ping": 15},
                 },
                 seq=2,
             )
         )
+        snap.record_task_finished(
+            {
+                "task_id": "done-1",
+                "action": "query_blocks",
+                "status": "completed",
+                "tick": 1190,
+                "message": "扫描完成",
+                "result": {"counts": {"oak_log": 4}},
+            }
+        )
+        snap.record_task_finished(
+            {"task_id": "done-2", "action": "emote", "status": "failed", "tick": 1195, "reason": "Fox 播放失败"}
+        )
         summary = snap.format_compact_summary()
         self.assertIn("10.2, 64.0, -5.5", summary)
         self.assertIn("tick=1200", summary)
-        self.assertIn("move(end=1300)", summary)
+        self.assertIn("执行中=[move]", summary)
         self.assertIn("emote:failed@1195(Fox 播放失败)", summary)
+        self.assertIn("oak_log", summary)
         self.assertIn("ping:15t", summary)
 
         # 超过 60s TTL 的旧完成态任务不再注入
@@ -143,8 +153,23 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
             seq=5,
         )
         snap.apply_state_report(
-            "surroundings",
-            {"radius": 8.0, "entities": [{"name": "Steve", "type": "minecraft:player", "dist": 3.5, "x": 12.0, "y": 64.0, "z": -4.0}]},
+            "entities",
+            {
+                "radius": 16.0,
+                "entities": [
+                    {
+                        "uuid": "u1",
+                        "channel": "PLAYER",
+                        "name": "Steve",
+                        "type": "player",
+                        "dist": 3.5,
+                        "x": 12.0,
+                        "y": 64.0,
+                        "z": -4.0,
+                        "sneaking": True,
+                    }
+                ],
+            },
             seq=6,
         )
         snap.apply_state_report(
@@ -163,10 +188,18 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("快捷栏(当前槽0): [0]diamond_swordx1", full_summary)
         self.assertIn("背包(非快捷栏): [9]cooked_beefx16", full_summary)
         self.assertNotIn("[0]diamond_swordx1, [9]", full_summary)
-        self.assertIn("Steve(3.5m, @(12.0,64.0,-4.0))", full_summary)
+        self.assertIn("Steve(PLAYER, 3.5m, @(12.0,64.0,-4.0), 潜行)", full_summary)
 
-        # 空列表不应塞入脏条目
-        snap.apply_state_report("surroundings", {"radius": 8.0, "entities": []}, seq=8)
+        # 新快照缺失可选字段（sneaking）时整体替换，不能沿用旧值
+        snap.apply_state_report(
+            "entities",
+            {"radius": 16.0, "entities": [{"uuid": "u1", "channel": "PLAYER", "name": "Steve", "type": "player", "dist": 3.5}]},
+            seq=7,
+        )
+        self.assertNotIn("潜行", snap.format_compact_summary())
+
+        # 空列表清空缓存
+        snap.apply_state_report("entities", {"radius": 16.0, "entities": []}, seq=8)
         snap.apply_state_report("inventory", {"armor": [], "off_hand": {}, "items": []}, seq=9)
         self.assertEqual(snap.nearby_entities, [])
         self.assertEqual(snap.inventory, [])

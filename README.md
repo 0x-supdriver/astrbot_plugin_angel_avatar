@@ -2,7 +2,7 @@
 
 为 Minecraft **26.1.2（NeoForge）** 模组「天使化身」（`angelavatar`）配套的 AstrBot 插件（`astrbot_plugin_angel_avatar`），负责维护与模组间的 WebSocket 长连接、接收游戏状态/事件，并通过统一的 `mc_action` 与 `query_avatar_state` 工具完成动作下发与状态查询。**本插件可独立运行**（支持 AstrBot 原生人格与 15 分钟短期对话记忆），**推荐搭配「天使之魂」（`astrbot_plugin_angel_memory`）使用，以获得完整的跨群/跨世界长期记忆能力。**
 
-> **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge，客户端与服务端均需安装）**，AstrBot 版本要求 `>=4.24,<5`。本仓库仅包含 AstrBot 插件侧实现，不包含 Minecraft 模组（Java/NeoForge）代码。
+> **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge，客户端与服务端均需安装）**，**本插件 `1.1.0-beta` 及以上仅兼容模组 `1.2.0-beta` 及以上**，AstrBot 版本要求 `>=4.24,<5`。本仓库仅包含 AstrBot 插件侧实现，不包含 Minecraft 模组（Java/NeoForge）代码。
 >
 > **配套模组下载（`angelavatar`）**：
 > - **GitHub Releases**：[0x-supdriver/angel-avatar/releases](https://github.com/0x-supdriver/angel-avatar/releases)
@@ -17,9 +17,9 @@
 
 ## 核心特性
 
-1. **WebSocket 长连接与首帧鉴权**
-   - 默认监听 `0.0.0.0:6199`，**根路径 `/`**。
-   - **首帧 `auth` 鉴权**：不在 HTTP Header 中传递 `Authorization`，而是在建立 WS 后第一帧发送 `type="auth"` JSON 信封校验 `token` 与 `astrbot_id`。
+1. **双向 WebSocket 长连接（正向明文监听 + 反向主动建联）**
+   - **正向模式（`MOD_TO_BOT`）**：插件监听明文 WS（默认 `0.0.0.0:6199`，支持可选 `ws_path`，公网 `wss://` 交由外部反代终止 TLS），首帧 `auth` 校验插件全局 `ws_token` 与 `astrbot_id`。
+   - **反向模式（`BOT_TO_MOD_WS` / `BOT_TO_MOD_WSS`）**：插件按假人独立配置的对端 MC 地址与 `server_token` 主动建联，在初始 HTTP Upgrade 请求头中携带 `Authorization: Bearer <server_token>` 完成握手。
 2. **多假人接入与配置面板唯一事实源**
    - 单插件实例支持同时接入多个 Minecraft 假人。
    - 插件在加载与配置保存时自动扫描 AstrBot 可用人格/机器人，生成默认 `astrbot_id` 并输出到配置面板 `available_astrbot_bots` 与 `bots` 列表中。
@@ -31,7 +31,7 @@
 4. **33 项动态能力集 + 本地自主本能层 + 统一动作/查询工具**
    - 注册 `mc_action`（动作任务队列）与 `query_avatar_state`（按需主动查询）两个工具，不硬编码动作白名单，按 `astrbot_id` 动态缓存模组上报的 `state_report(kind="capabilities")` 并写入 `system_prompt` 命中前缀缓存。
    - 配套轻量化双端模组（客户端与服务端均需安装）支持 **Fox Model Loader（YSM 3D 模型）→ 2D 皮肤 → 内置皮肤**三级降级，内置 **3D A\* 寻路**、**坐船钓鱼**、**自适应放风筝/跳劈**、**低血量零延迟保命反射**以及 `telemetry.yml` 空闲退避降级，软兼容 TPA Anywhere、WarpUtils、Curios API 等生态模组。
-   - **任务队列与运行态感知**：通过 `type="action"`（`s2c`）直接下发 `{"tasks": [...]}` 队列（含 `action`、`args`、可选 MC tick `start_time`/`end_time`），并消费模组集中上报的 `state_report(kind="runtime")`（`running`/`queued`/`done`/`cooldowns`）回灌给 LLM。
+   - **任务队列与运行态感知**：通过 `type="action"`（`s2c`）直接下发 `{"tasks": [...]}` 队列（含 `action`、`args`），并消费模组上报的 `state_report(kind="runtime")`（`running`/`queued`/可选 `cooldowns`）与带 `task_ack` 回执的 `task_finished` 终态事件回灌给 LLM。
    - 支持 **`schedule`**：插件侧相对延时（`delay_sec`）与绝对时间戳（`at_sec`，Unix 秒）定时投递，受 `action_time_window_sec`（可配置，默认 `60` 秒）强制校验。
 5. **QQ / IM 跨端状态查询与可选远程动作（带安全白名单）**
    - `cross_platform.enable_im_query`（默认开启）：允许授权 IM 会话通过 `query_avatar_state`（支持 `summary` 缓存摘要及 8 类实时目标）查询假人在 MC 里的实时情况。
@@ -68,13 +68,13 @@ pip install -r requirements.txt
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
-| `ws_host` | `0.0.0.0` | WebSocket 监听地址 |
-| `ws_port` | `6199` | WebSocket 监听端口（路径固定 `/`） |
-| `ws_token` | `""` | **必填**，与模组配置一致的鉴权密钥，留空会拒绝接入 |
+| `ws_host` | `0.0.0.0` | WebSocket 明文服务端监听地址（Docker 保持 `0.0.0.0` 并映射 `127.0.0.1:6199:6199`；裸机同机反代可改 `127.0.0.1`） |
+| `ws_port` | `6199` | WebSocket 监听端口（1024~65535） |
+| `ws_path` | `/` | WebSocket 监听路径（可选，挂在反代子路径时可设为如 `/angelavatar`） |
+| `ws_token` | `""` | 插件实例全局鉴权 Token（首次启动自动生成），供 `MOD_TO_BOT` 正向接入鉴权 |
 | `action_time_window_sec` | `60` | `mc_action` 允许下发的最大时间窗口（秒） |
 | `event_rate_limit_sec` | `1.5` | 非聊天类高频状态触发 LLM 思考的最小冷却秒数 |
 | `damage_cooldown_sec` | `2.5` | 受击事件触发最小冷却秒数，防止持续掉血刷爆 LLM |
-| `trigger_on_sight_player` | `false` | 视野玩家变化时是否主动触发思考（默认仅静默更新快照） |
 | `context_max_turns` | `12` | 假人上下文高水位轮数上限（超限触发批量裁剪，`0` 关闭） |
 | `context_keep_turns` | `6` | 触发高水位裁剪后保留的最近轮数（保护前缀缓存） |
 | `context_chat_ttl_sec` | `900` | 游戏聊天历史过期淘汰时间（秒，默认 15 分钟） |
@@ -90,12 +90,37 @@ pip install -r requirements.txt
 
 如果你的 AstrBot 在 **配置 -> 访问控制 -> 白名单** 中开启了 `enable_id_white_list` 且白名单列表非空，请将配置面板中假人的 `astrbot_id`（或完整 UMO：`angelavatar:OtherMessage:<astrbot_id>`）加入白名单，否则 AstrBot 框架的 `WhitelistCheckStage` 会拦截该假人事件。
 
-### 4. 模组侧对应配置示例
+### 4. 双向连接模式与公网 WSS 反向代理模板
 
-```yaml
-astrbot_url: ws://127.0.0.1:6199
-astrbot_id: <填写你在插件配置面板 bots 列表中看到的 astrbot_id>
+每个假人可在独立配置页按需选择三种连接模式（与模组 `1.2.0-beta` 镜像对称）：
+- **`MOD_TO_BOT`**（默认）：模组主动连插件（使用本插件实例的全局 `ws_token`）。插件只监听明文 WS，公网 `wss://` 交由外部反代终止 TLS；同一 `astrbot_id` 原子占用（健康旧连接优先，后到者返回 `already_connected`）。
+- **`BOT_TO_MOD_WS`** / **`BOT_TO_MOD_WSS`**：插件主动连模组（按假人分别填写服务地址、路径前缀默认 `/avatar`、目标 `player_id` 与目标 MC 服签发的全局 `server_token`，后台自动组装为 `ws(s)://<地址><路径>/<player_id>` 并通过 HTTP `Authorization: Bearer <server_token>` 握手；由独立配置页手动点击「上线 / 下线」控制，断线后指数退避重连且总时限 5 分钟）。
+
+> **安全边界**：切勿将明文 `6199` 端口直接暴露到公网。Docker 部署请在 `docker-compose.yml` 中绑定回环端口 `127.0.0.1:6199:6199`，由宿主机反代提供 `wss://`。
+
+**Caddy 反代示例（假设 `ws_path` 设为 `/angelavatar`）：**
+
+```caddyfile
+bot.example.com {
+    reverse_proxy /angelavatar* 127.0.0.1:6199
+}
 ```
+
+**Nginx 反代示例（假设 `ws_path` 设为 `/angelavatar`）：**
+
+```nginx
+location /angelavatar {
+    proxy_pass http://127.0.0.1:6199;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+```
+
+> 若反代用于 `BOT_TO_MOD` 模组侧入口，请在反代配置中保留 `Authorization` 请求头，且不要在访问日志中打印 `Authorization` 头的值。
 
 ---
 
@@ -140,7 +165,7 @@ astrbot_id: <填写你在插件配置面板 bots 列表中看到的 astrbot_id>
 {
   "actions": [
     {"action": "look_at", "args": {"x": 120.5, "y": 65.0, "z": -310.5}},
-    {"action": "move", "args": {"x": 120.5, "y": 64.0, "z": -310.5, "mode": "walk"}, "start_time": 0, "end_time": 0},
+    {"action": "move", "args": {"x": 120.5, "y": 64.0, "z": -310.5, "mode": "walk"}},
     {"action": "say", "args": {"text": "我过来了！"}}
   ],
   "schedule": [

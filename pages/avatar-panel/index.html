@@ -9,6 +9,7 @@
     :root {
       --bg: #f6f8fb;
       --card: #ffffff;
+      --sub-card: #f8fafc;
       --border: #e2e8f0;
       --text: #1e293b;
       --muted: #64748b;
@@ -18,13 +19,18 @@
       --warn-bg: #fff7ed;
       --warn-border: #fdba74;
       --warn-text: #9a3412;
+      --err-bg: #fef2f2;
+      --err-border: #fca5a5;
+      --err-text: #b91c1c;
       --ok: #16a34a;
+      --warn: #d97706;
       --input-bg: #ffffff;
       --code-bg: #f1f5f9;
     }
     body.dark {
       --bg: #12151c;
       --card: #1b202b;
+      --sub-card: #151923;
       --border: #2d3546;
       --text: #e2e8f0;
       --muted: #94a3b8;
@@ -34,29 +40,44 @@
       --warn-bg: #2c1c12;
       --warn-border: #9a3412;
       --warn-text: #fdba74;
+      --err-bg: #2a1416;
+      --err-border: #991b1b;
+      --err-text: #fca5a5;
       --ok: #4ade80;
+      --warn: #fbbf24;
       --input-bg: #11151e;
       --code-bg: #11151e;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 20px 24px 80px;
+      padding: 20px 24px 86px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.5;
     }
-    .container { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    code {
+      background: var(--code-bg);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.92em;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .container { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
     .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
     .header h1 { margin: 0; font-size: 22px; display: flex; align-items: center; gap: 10px; }
     .badge {
       display: inline-flex; align-items: center; gap: 6px;
       font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
-      border: 1px solid var(--border); background: var(--card);
+      border: 1px solid var(--border); background: var(--card); white-space: nowrap;
     }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+    .badge.warn { border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn-text); }
+    .badge.err { border-color: var(--err-border); background: var(--err-bg); color: var(--err-text); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex-shrink: 0; }
     .dot.online { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--danger); }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -70,13 +91,14 @@
     }
     .card-title { font-size: 16px; font-weight: 600; margin: 0; }
     .card-sub { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
-    .field { display: flex; flex-direction: column; gap: 6px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+    .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
     .field label { font-size: 13px; font-weight: 600; }
     .hint { font-size: 12px; color: var(--muted); }
     input[type="text"], input[type="password"], input[type="number"], select, textarea {
       width: 100%;
+      min-width: 0;
       padding: 8px 10px;
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -86,26 +108,28 @@
       outline: none;
     }
     input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+    input.invalid { border-color: var(--danger); }
     textarea { min-height: 68px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .input-row { display: flex; gap: 8px; align-items: center; }
-    .input-row input { flex: 1; }
+    .input-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .input-row input { flex: 1 1 160px; min-width: 0; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       padding: 7px 13px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--card); color: var(--text); font-size: 13px; font-weight: 500;
       cursor: pointer; white-space: nowrap;
     }
-    .btn:hover { border-color: var(--primary); color: var(--primary); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
     .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-    .btn-primary:hover { background: var(--primary-hover); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); color: #fff; }
     .btn-danger { color: var(--danger); border-color: var(--border); }
-    .btn-danger:hover { border-color: var(--danger); }
+    .btn-danger:hover:not(:disabled) { border-color: var(--danger); }
     .btn-sm { padding: 4px 8px; font-size: 12px; }
     .switch-row {
       display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
-      border: 1px solid var(--border); border-radius: 8px;
+      border: 1px solid var(--border); border-radius: 8px; cursor: pointer;
     }
-    .switch-row input[type="checkbox"] { margin-top: 3px; width: 16px; height: 16px; cursor: pointer; }
+    .switch-row input[type="checkbox"] { margin-top: 3px; width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
     .warn-box {
       padding: 10px 14px; border-radius: 8px; font-size: 13px;
       background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text);
@@ -119,13 +143,72 @@
     }
     th { color: var(--muted); font-weight: 600; font-size: 12px; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    /* 假人卡片列表 */
+    .bot-list { display: flex; flex-direction: column; gap: 12px; }
+    .bot-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--sub-card);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .bot-top {
+      display: grid;
+      grid-template-columns: auto minmax(130px, 1fr) minmax(140px, 1fr) minmax(220px, 1.5fr) minmax(175px, 1.1fr) auto;
+      gap: 10px;
+      align-items: end;
+    }
+    @media (max-width: 980px) {
+      .bot-top { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: stretch; }
+    }
+    .bot-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding-bottom: 2px; }
+    .bot-reverse-panel {
+      border-top: 1px dashed var(--border);
+      padding-top: 12px;
+      display: grid;
+      grid-template-columns: minmax(180px, 1.15fr) minmax(120px, 0.7fr) minmax(140px, 0.85fr) minmax(220px, 1.3fr);
+      gap: 12px;
+    }
+    @media (max-width: 980px) {
+      .bot-reverse-panel { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+    }
+    .bot-preview-line {
+      grid-column: 1 / -1;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .bot-err-line {
+      grid-column: 1 / -1;
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      background: var(--err-bg);
+      border: 1px solid var(--err-border);
+      color: var(--err-text);
+    }
+    .empty-state {
+      text-align: center;
+      color: var(--muted);
+      padding: 24px 12px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      font-size: 13px;
+    }
     .footer-bar {
       position: fixed; left: 0; right: 0; bottom: 0;
       background: var(--card); border-top: 1px solid var(--border);
-      padding: 12px 24px; display: flex; justify-content: flex-end; gap: 10px; z-index: 20;
+      padding: 12px 24px; display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 10px; z-index: 20;
     }
+    .dirty-hint { font-size: 13px; color: var(--warn); font-weight: 500; }
     .toast {
-      position: fixed; top: 18px; right: 20px; padding: 10px 16px; border-radius: 8px;
+      position: fixed; top: 18px; right: 20px; max-width: 460px; padding: 10px 16px; border-radius: 8px;
       font-size: 13px; font-weight: 500; z-index: 99; display: none;
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
     }
@@ -139,7 +222,6 @@
     .stat-value { font-size: 20px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
     .stat-sub { font-size: 12px; color: var(--muted); }
     .stat-pill { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(22, 163, 74, 0.14); color: var(--ok); }
-    /* 插件页运行在 iframe sandbox 中（无 allow-modals），原生 confirm() 会被静默忽略，故自绘确认框 */
     .modal-mask {
       position: fixed; inset: 0; z-index: 98; display: flex; align-items: center; justify-content: center;
       padding: 20px; background: rgba(15, 23, 42, 0.45);
@@ -165,15 +247,16 @@
       </div>
     </div>
   </div>
+
   <div class="container">
     <div class="header">
       <div>
         <h1>天使化身</h1>
-        <div class="card-sub">Angel Avatar 桥接插件 · 适配 Minecraft 26.1.2（NeoForge 双端模组）· 兼容天使之魂 · 隔离天使之心</div>
+        <div class="card-sub">Angel Avatar 桥接插件 · 适配 Minecraft 26.1.2（NeoForge 双端模组）· 支持正向/反向 WebSocket</div>
       </div>
       <div class="input-row">
         <span id="wsBadge" class="badge"><span class="dot"></span>检测中...</span>
-        <button class="btn" onclick="loadState()">刷新状态</button>
+        <button class="btn" type="button" onclick="handleRefreshClick()">刷新状态</button>
       </div>
     </div>
 
@@ -213,7 +296,7 @@
           <thead>
             <tr>
               <th>假人 ID</th>
-              <th>最近模型</th>
+              <th>模型</th>
               <th style="width:80px;">调用次数</th>
               <th>未缓存输入</th>
               <th>缓存命中（命中率）</th>
@@ -226,133 +309,105 @@
       </div>
     </div>
 
-    <!-- Token 消耗相关配置 -->
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <h2 class="card-title">Token 消耗相关配置</h2>
-          <p class="card-sub">以下配置会影响 Token 消耗速率。</p>
-        </div>
-      </div>
-      <div class="grid-2">
-        <div class="field">
-          <label for="surroundingsMaxEntities">状态查询实体上限（条）</label>
-          <input id="surroundingsMaxEntities" type="number" min="1" max="64" step="1" placeholder="16" />
-          <span class="hint">实体包括玩家、掉落物、生物等。</span>
-        </div>
-      </div>
-    </div>
-
     <!-- 1. WS 与鉴权 Token -->
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">1. WebSocket 服务与鉴权 Token</h2>
-          <p class="card-sub">Token 首次启动自动随机生成，支持手动修改或一键重新随机更换；修改后需同步到模组配置。</p>
+          <h2 class="card-title">1. WebSocket 服务端与插件实例 Token</h2>
+          <p class="card-sub">插件仅监听明文 WS（公网 WSS 请由 Nginx / Caddy 等外部反代终止 TLS）。下方全局 Token 代表本 AstrBot 实例，供正向接入（<code>MOD_TO_BOT</code>）的假人使用。</p>
         </div>
       </div>
-      <div class="grid-3">
+      <div class="grid-4">
         <div class="field">
           <label for="wsHost">监听地址（ws_host）</label>
-          <input id="wsHost" type="text" placeholder="0.0.0.0" />
-          <span class="hint">同机可填 127.0.0.1，跨容器或局域网保持 0.0.0.0</span>
+          <input id="wsHost" type="text" placeholder="0.0.0.0" oninput="markDirty()" />
+          <span class="hint">Docker 保持 0.0.0.0 并映射 <code>127.0.0.1:6199:6199</code>；裸机同机反代可填 127.0.0.1</span>
         </div>
         <div class="field">
           <label for="wsPort">监听端口（ws_port）</label>
-          <input id="wsPort" type="number" min="1024" max="65535" placeholder="6199" />
-          <span class="hint">手动输入 1024~65535，留空默认 6199（根路径 /）</span>
+          <input id="wsPort" type="number" min="1024" max="65535" placeholder="6199" oninput="markDirty()" />
+          <span class="hint">1024~65535，留空默认 6199</span>
+        </div>
+        <div class="field">
+          <label for="wsPath">监听路径（ws_path，可选）</label>
+          <input id="wsPath" type="text" class="mono" placeholder="/" oninput="markDirty()" />
+          <span class="hint">默认 <code>/</code>；挂在反代子路径时可填如 <code>/angelavatar</code></span>
         </div>
         <div class="field">
           <label for="actionWindow">定时动作窗口上限（秒）</label>
-          <input id="actionWindow" type="number" min="1" max="3600" placeholder="60" />
-          <span class="hint">限制 mc_action 相对/绝对定时任务最大提前量</span>
+          <input id="actionWindow" type="number" min="1" max="3600" placeholder="60" oninput="markDirty()" />
+          <span class="hint">限制 mc_action 定时任务最大提前量（1~3600）</span>
         </div>
       </div>
       <div class="field" style="margin-top: 14px;">
-        <label for="wsToken">鉴权 Token（ws_token）</label>
+        <label for="wsToken">插件实例全局鉴权 Token（ws_token）</label>
         <div class="input-row">
-          <input id="wsToken" type="password" class="mono" placeholder="留空保存时会自动随机生成" />
-          <button class="btn" type="button" onclick="toggleTokenVisible()">显示/隐藏</button>
-          <button class="btn" type="button" onclick="copyText(document.getElementById('wsToken').value, 'Token')">复制</button>
+          <input id="wsToken" type="password" class="mono" placeholder="留空保存时会自动随机生成" oninput="markDirty()" />
+          <button id="wsTokenToggleBtn" class="btn" type="button" onclick="toggleTokenVisible()">显示</button>
+          <button class="btn" type="button" onclick="copyText(document.getElementById('wsToken').value, '全局 Token')">复制</button>
           <button class="btn" type="button" onclick="regenerateToken()">随机换一个</button>
         </div>
-        <span class="hint">模组端填在 <code>astrbot_token</code> 字段，首帧 <code>auth</code> 鉴权使用。</span>
+        <span class="hint">正向模式（<code>MOD_TO_BOT</code>）复制到模组侧该假人的 <code>bot_token</code>；反向模式（<code>BOT_TO_MOD_*</code>）请在下方假人条目中填写独立的 <code>server_token</code>。</span>
       </div>
     </div>
 
-    <!-- 2. 整行宽表格：假人实例与全局唯一 ID 对照表 -->
+    <!-- 2. 假人实例与连接模式配置 -->
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">2. 假人实例与服务器/插件全局唯一 ID 对照表</h2>
-          <p class="card-sub">每条记录中的 <code>astrbot_id</code> 在 MC 服务器和 AstrBot 插件中全局唯一，须符合 Minecraft 玩家 ID 规范（3~16 位英文字母、数字或下划线，不能含中文/空格/特殊符号），改完请同步到模组 <code>models.yml</code>。</p>
+          <h2 class="card-title">2. 假人实例与双向连接配置</h2>
+          <p class="card-sub">每次进入页面会自动扫描 AstrBot 新增人格并追加默认假人条目。<code>astrbot_id</code> 须为 3~16 位英文/数字/下划线；反向模式只需分别填写服务地址、路径前缀与目标 <code>player_id</code>，后台按模式自动拼接 <code>ws://</code> 或 <code>wss://</code>，且由「上线 / 下线」按钮手动控制。</p>
         </div>
-        <button class="btn btn-primary" type="button" onclick="addBotRow()">+ 新增假人实例</button>
+        <button id="addBotBtn" class="btn btn-primary" type="button" onclick="addBotRow()">+ 新增假人实例</button>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th style="width: 72px;">状态</th>
-              <th style="width: 150px;">显示名称</th>
-              <th style="width: 165px;">绑定人格</th>
-              <th>全局唯一 astrbot_id（服务器与插件共用）</th>
-              <th style="width: 70px;">启用</th>
-              <th style="width: 68px;">操作</th>
-            </tr>
-          </thead>
-          <tbody id="botsTbody"></tbody>
-        </table>
-      </div>
+      <div id="botsList" class="bot-list"></div>
     </div>
 
-    <!-- 3. 限流、记忆与联动策略 -->
+    <!-- 3. 限流、Token 消耗与联动策略 -->
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">3. 限流与插件联动策略</h2>
+          <h2 class="card-title">3. 限流、Token 消耗与插件联动策略</h2>
           <p class="card-sub">防止高频事件造成 Token 消耗风暴，并与天使之心/天使之魂平滑共存。</p>
         </div>
       </div>
-      <div class="grid-2" style="margin-bottom: 14px;">
+      <div class="grid-4" style="margin-bottom: 14px;">
+        <div class="field">
+          <label for="surroundingsMaxEntities">状态查询实体上限（条）</label>
+          <input id="surroundingsMaxEntities" type="number" min="1" max="64" step="1" placeholder="16" oninput="markDirty()" />
+          <span class="hint">单次 entities 查询返回的实体上限（1~64，默认 16）</span>
+        </div>
         <div class="field">
           <label for="eventRate">普通事件最小冷却（秒）</label>
-          <input id="eventRate" type="number" step="0.1" min="0" />
-          <span class="hint">join / leave 等普通事件触发 LLM 的最小间隔（默认 1.5s）</span>
+          <input id="eventRate" type="number" step="0.1" min="0" placeholder="1.5" oninput="markDirty()" />
+          <span class="hint">join / leave 等普通事件最小间隔（默认 1.5s）</span>
         </div>
         <div class="field">
           <label for="damageCd">受击事件最小冷却（秒）</label>
-          <input id="damageCd" type="number" step="0.1" min="0" />
-          <span class="hint">防止踩火/岩浆/仙人掌每 0.5s 连续掉血刷爆 LLM（默认 2.5s）</span>
+          <input id="damageCd" type="number" step="0.1" min="0" placeholder="2.5" oninput="markDirty()" />
+          <span class="hint">防止踩火/岩浆连续掉血刷爆 LLM（默认 2.5s）</span>
         </div>
       </div>
       <div class="grid-2">
         <label class="switch-row">
-          <input id="bypassAngelHeart" type="checkbox" />
+          <input id="bypassAngelHeart" type="checkbox" onchange="markDirty()" />
           <div>
             <strong>隔离天使之心拦截</strong>
             <div class="hint">跳过天使之心群聊防抖与重写，保留天使之魂记忆与笔记</div>
           </div>
         </label>
         <label class="switch-row">
-          <input id="triggerSightPlayer" type="checkbox" />
-          <div>
-            <strong>视野玩家变化时主动触发思考</strong>
-            <div class="hint">默认关闭（仅静默更新缓存，避免玩家进出视野烧 Token）</div>
-          </div>
-        </label>
-        <label class="switch-row">
-          <input id="forwardReplyAsSay" type="checkbox" />
+          <input id="forwardReplyAsSay" type="checkbox" onchange="markDirty()" />
           <div>
             <strong>自动转发主回复文本为 say 动作</strong>
             <div class="hint">默认关闭（推荐由 mc_action 显式控制游戏内发言）</div>
           </div>
         </label>
         <label class="switch-row">
-          <input id="autoDiscoverBots" type="checkbox" />
+          <input id="autoDiscoverBots" type="checkbox" onchange="markDirty()" />
           <div>
             <strong>自动发现 AstrBot 可用人格</strong>
-            <div class="hint">启动时为尚未登记的人格自动生成默认假人条目</div>
+            <div class="hint">进入配置页或启动时为新增人格自动追加默认假人条目</div>
           </div>
         </label>
       </div>
@@ -363,7 +418,7 @@
       <div class="card-head">
         <div>
           <h2 class="card-title">4. QQ / IM 跨端查询与远程动作</h2>
-          <p class="card-sub">可在 QQ 私聊中实时询问假人在 MC 里的状态；远程动作默认关闭且强制校验白名单。</p>
+          <p class="card-sub">可在 QQ 私聊中实时询问假人在 MC 里的状态；查询与远程动作均默认关闭。</p>
         </div>
       </div>
       <div class="warn-box">
@@ -372,39 +427,59 @@
       <div class="grid-2">
         <div class="field">
           <label class="switch-row">
-            <input id="enableImQuery" type="checkbox" />
+            <input id="enableImQuery" type="checkbox" onchange="markDirty()" />
             <div>
-              <strong>允许 IM 会话只读查询假人状态</strong>
-              <div class="hint">开放 query_avatar_state（支持 summary 与实时查询）</div>
+              <strong>允许 IM 会话只读查询假人状态（默认关闭）</strong>
+              <div class="hint">开启后，白名单为空放行所有 IM 会话；填写白名单后仅命中者可用</div>
             </div>
           </label>
           <label for="imQueryWhitelist" style="margin-top: 6px;">跨端查询白名单（每行一个 UMO 或用户 ID，留空不限）</label>
-          <textarea id="imQueryWhitelist" placeholder="例如：&#10;&lt;你的QQ号&gt;&#10;default:FriendMessage:&lt;你的QQ号&gt;"></textarea>
+          <textarea id="imQueryWhitelist" oninput="markDirty()" placeholder="例如：&#10;&lt;你的QQ号&gt;&#10;default:FriendMessage:&lt;你的QQ号&gt;"></textarea>
         </div>
         <div class="field">
           <label class="switch-row">
-            <input id="enableImRemoteAction" type="checkbox" />
+            <input id="enableImRemoteAction" type="checkbox" onchange="markDirty()" />
             <div>
               <strong>允许 IM 会话远程下发动作（高危，默认关闭）</strong>
               <div class="hint">仅下方白名单命中者可见并调用 mc_action</div>
             </div>
           </label>
           <label for="imRemoteWhitelist" style="margin-top: 6px;">远程动作强制白名单（每行一个 UMO 或用户 ID，必填）</label>
-          <textarea id="imRemoteWhitelist" placeholder="请仅填写主人私聊 UMO 或 QQ 号"></textarea>
+          <textarea id="imRemoteWhitelist" oninput="markDirty()" placeholder="请仅填写主人私聊 UMO 或 QQ 号"></textarea>
         </div>
       </div>
     </div>
   </div>
 
   <div class="footer-bar">
-    <button class="btn" type="button" onclick="loadState()">重置未保存修改</button>
-    <button class="btn btn-primary" type="button" onclick="saveAll()">保存配置并热生效</button>
+    <span id="dirtyHint" class="dirty-hint" style="visibility: hidden;">● 有未保存的修改</span>
+    <div class="input-row">
+      <button class="btn" type="button" onclick="handleResetClick()">重置未保存修改</button>
+      <button id="saveBtn" class="btn btn-primary" type="button" onclick="saveAll()">保存配置并热生效</button>
+    </div>
   </div>
 
   <script>
     const PLUGIN_NAME = 'astrbot_plugin_angel_avatar';
+    const MC_ID_RE = /^[A-Za-z0-9_]{3,16}$/;
     let currentPersonas = ['default'];
     let currentBots = [];
+    let isDirty = false;
+    let isSaving = false;
+    let isAddingBot = false;
+    let cachedBridge = undefined;
+
+    function markDirty() {
+      isDirty = true;
+      const hint = document.getElementById('dirtyHint');
+      if (hint) hint.style.visibility = 'visible';
+    }
+
+    function clearDirty() {
+      isDirty = false;
+      const hint = document.getElementById('dirtyHint');
+      if (hint) hint.style.visibility = 'hidden';
+    }
 
     function getBridge() {
       if (window.parent === window) return null;
@@ -412,31 +487,42 @@
     }
 
     function applyTheme(ctx) {
-      if (ctx && ctx.isDark) {
-        document.body.classList.add('dark');
-      } else {
-        document.body.classList.remove('dark');
+      let dark = false;
+      if (ctx && typeof ctx.isDark === 'boolean') {
+        dark = ctx.isDark;
+      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        dark = true;
       }
+      document.body.classList.toggle('dark', dark);
     }
 
-    async function waitForBridge(timeoutMs = 3000) {
-      if (window.parent === window) return null;
+    async function waitForBridge(timeoutMs = 1500) {
+      if (cachedBridge !== undefined) return cachedBridge;
+      if (window.parent === window) {
+        cachedBridge = null;
+        return null;
+      }
       const start = Date.now();
       while (Date.now() - start < timeoutMs) {
         const b = getBridge();
-        if (b) return b;
+        if (b) {
+          cachedBridge = b;
+          return b;
+        }
         await new Promise((r) => setTimeout(r, 30));
       }
-      return getBridge();
+      cachedBridge = getBridge();
+      return cachedBridge;
     }
 
     async function initBridge() {
+      applyTheme(null);
       const bridge = await waitForBridge();
       if (!bridge) return;
       try {
         const ctx = await Promise.race([
           bridge.ready(),
-          new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+          new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
         ]);
         applyTheme(ctx || (bridge.getContext && bridge.getContext()));
         if (typeof bridge.onContext === 'function') {
@@ -450,22 +536,37 @@
         throw new Error(res.message || '请求失败');
       }
       if (res && typeof res === 'object' && 'data' in res && 'status' in res) {
-        return res.data;
+        return { data: res.data, message: res.message || '' };
       }
-      return res;
+      return { data: res, message: '' };
+    }
+
+    async function parseFetchJson(resp) {
+      const text = await resp.text();
+      let json = null;
+      try {
+        json = text ? JSON.parse(text) : null;
+      } catch (_) {
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${text.slice(0, 120) || resp.statusText}`);
+        throw new Error('服务端返回了非 JSON 响应');
+      }
+      if (!resp.ok) {
+        const msg = (json && (json.message || json.detail || json.error)) || `HTTP ${resp.status}`;
+        throw new Error(msg);
+      }
+      return json;
     }
 
     async function apiGet(endpoint) {
       const bridge = await waitForBridge();
       if (bridge) {
-        return unwrapResponse(await bridge.apiGet(endpoint));
+        return unwrapResponse(await bridge.apiGet(endpoint)).data;
       }
       const resp = await fetch(`/api/plug/${PLUGIN_NAME}/${endpoint}`);
-      const json = await resp.json();
-      return unwrapResponse(json);
+      return unwrapResponse(await parseFetchJson(resp)).data;
     }
 
-    async function apiPost(endpoint, body) {
+    async function apiPostWithMessage(endpoint, body) {
       const bridge = await waitForBridge();
       if (bridge) {
         return unwrapResponse(await bridge.apiPost(endpoint, body || {}));
@@ -475,8 +576,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body || {}),
       });
-      const json = await resp.json();
-      return unwrapResponse(json);
+      return unwrapResponse(await parseFetchJson(resp));
     }
 
     function showToast(msg, isErr = false) {
@@ -484,13 +584,12 @@
       el.textContent = msg;
       el.className = 'toast show ' + (isErr ? 'err' : 'ok');
       clearTimeout(el._timer);
-      el._timer = setTimeout(() => { el.className = 'toast'; }, 3200);
+      el._timer = setTimeout(() => { el.className = 'toast'; }, isErr ? 4500 : 3200);
     }
 
-    // 插件页 iframe 的 sandbox 未开放 allow-modals，window.confirm 会被浏览器直接忽略（返回 false），
-    // 因此这里用页面内自绘确认框替代，返回值同样是 Promise<boolean>。
     let _confirmResolve = null;
     function askConfirm(message, okText) {
+      if (_confirmResolve) closeConfirm(false);
       const mask = document.getElementById('confirmMask');
       const okBtn = document.getElementById('confirmOk');
       document.getElementById('confirmText').textContent = message;
@@ -517,8 +616,15 @@
     document.addEventListener('keydown', (e) => {
       const mask = document.getElementById('confirmMask');
       if (!mask || mask.hidden) return;
-      if (e.key === 'Escape') closeConfirm(false);
-      if (e.key === 'Enter') closeConfirm(true);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeConfirm(false);
+      } else if (e.key === 'Enter') {
+        const active = document.activeElement;
+        if (active && active.id === 'confirmCancel') return;
+        e.preventDefault();
+        closeConfirm(true);
+      }
     });
 
     async function copyText(val, label) {
@@ -529,113 +635,324 @@
       } catch (_) {
         const ta = document.createElement('textarea');
         ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand('copy');
+        const copied = document.execCommand('copy');
         ta.remove();
-        showToast('已复制 ' + label);
+        showToast(copied ? ('已复制 ' + label) : ('复制失败，请手动复制 ' + label), !copied);
       }
     }
 
     function toggleTokenVisible() {
       const el = document.getElementById('wsToken');
-      el.type = el.type === 'password' ? 'text' : 'password';
+      const btn = document.getElementById('wsTokenToggleBtn');
+      const show = el.type === 'password';
+      el.type = show ? 'text' : 'password';
+      if (btn) btn.textContent = show ? '隐藏' : '显示';
     }
 
     async function regenerateToken() {
-      const ok = await askConfirm('确定要重新随机生成鉴权 Token 吗？生成后会立即生效，模组侧需同步更新 astrbot_token。', '重新生成');
+      const ok = await askConfirm('确定要重新随机生成插件实例全局 Token 吗？生成后会立即生效，所有正向接入的模组需同步更新 bot_token。', '重新生成');
       if (!ok) return;
       try {
-        const res = await apiPost('regenerate_token', {});
-        if (res && res.ws_token) {
+        const { data } = await apiPostWithMessage('regenerate_token', {});
+        if (data && data.ws_token) {
           const el = document.getElementById('wsToken');
-          el.value = res.ws_token;
+          el.value = data.ws_token;
           el.type = 'text';
-          showToast('已重新生成 Token 并立即生效');
+          const btn = document.getElementById('wsTokenToggleBtn');
+          if (btn) btn.textContent = '隐藏';
+          showToast('已重新生成全局 Token 并立即生效');
         }
       } catch (e) {
         showToast(e.message || '生成失败', true);
       }
     }
 
-    function renderBotsTable() {
-      const tbody = document.getElementById('botsTbody');
-      tbody.innerHTML = '';
+    function escapeHtml(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function isReverseMode(mode) {
+      return mode === 'BOT_TO_MOD_WS' || mode === 'BOT_TO_MOD_WSS';
+    }
+
+    function normalizeModPathClient(raw) {
+      let s = String(raw || '').trim();
+      if (!s) return '/avatar';
+      if (!s.startsWith('/')) s = '/' + s;
+      s = s.replace(/\/+/g, '/');
+      if (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1);
+      return s;
+    }
+
+    function assemblePreviewUrl(bot) {
+      const mode = bot.connection_mode || 'MOD_TO_BOT';
+      if (!isReverseMode(mode)) return '';
+      const scheme = mode === 'BOT_TO_MOD_WSS' ? 'wss://' : 'ws://';
+      let addr = String(bot.mod_address || '').trim();
+      addr = addr.replace(/^wss?:\/\//i, '').replace(/\/+$/, '');
+      const path = normalizeModPathClient(bot.mod_path);
+      const pid = String(bot.mod_player_id || '').trim().replace(/^\/+|\/+$/g, '');
+      if (!addr && !pid) return `${scheme}<服务地址>${path}/<player_id>`;
+      const fullPath = path === '/' ? `/${pid || '<player_id>'}` : `${path}/${pid || '<player_id>'}`;
+      return `${scheme}${addr || '<服务地址>'}${fullPath}`;
+    }
+
+    function updateBotPreview(idx) {
+      const el = document.getElementById(`botUrlPreview_${idx}`);
+      if (el && currentBots[idx]) {
+        el.textContent = assemblePreviewUrl(currentBots[idx]);
+      }
+    }
+
+    function onBotModeChange(idx, nextMode) {
+      const bot = currentBots[idx];
+      if (!bot) return;
+      bot.connection_mode = nextMode;
+      markDirty();
+      renderBotsList();
+    }
+
+    function onBotPersonaChange(idx, nextPersona) {
+      const bot = currentBots[idx];
+      if (!bot) return;
+      bot.persona_id = nextPersona || 'default';
+      // 同步更新 persona:* 引用，避免保存后自动发现误判为新人格而重复生成
+      if (!bot.astrbot_ref || String(bot.astrbot_ref).startsWith('persona:')) {
+        bot.astrbot_ref = 'persona:' + bot.persona_id;
+      }
+      markDirty();
+    }
+
+    function toggleBotServerTokenVisible(idx) {
+      const bot = currentBots[idx];
+      if (!bot) return;
+      bot._showServerToken = !bot._showServerToken;
+      renderBotsList();
+    }
+
+    function renderBotStatusBadge(bot) {
+      if (bot.online) {
+        return '<span class="badge"><span class="dot online"></span>在线</span>';
+      }
+      if (isReverseMode(bot.connection_mode) && bot.enabled) {
+        const st = bot.client_status || 'idle';
+        if (st === 'auth_rejected') {
+          return '<span class="badge err"><span class="dot err"></span>鉴权被拒</span>';
+        }
+        if (st === 'occupied') {
+          return '<span class="badge warn"><span class="dot warn"></span>已被占用</span>';
+        }
+        if (st === 'config_error') {
+          return '<span class="badge warn"><span class="dot warn"></span>配置不完整</span>';
+        }
+        if (st === 'connecting') {
+          return '<span class="badge"><span class="dot warn"></span>连接中</span>';
+        }
+      }
+      return '<span class="badge"><span class="dot"></span>离线</span>';
+    }
+
+    function renderBotsList() {
+      const container = document.getElementById('botsList');
+      container.innerHTML = '';
       if (!currentBots.length) {
-        const tr = document.createElement('tr');
-        tr.innerHTML = '<td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">暂无假人条目，点击右上角「+ 新增假人实例」添加</td>';
-        tbody.appendChild(tr);
+        container.innerHTML = '<div class="empty-state">暂无假人条目，点击右上角「+ 新增假人实例」添加（或在 AstrBot 中新建人格后刷新页面自动发现）</div>';
         return;
       }
       currentBots.forEach((bot, idx) => {
-        const tr = document.createElement('tr');
+        const mode = bot.connection_mode || 'MOD_TO_BOT';
+        const personaVal = bot.persona_id || 'default';
         const optionsHtml = currentPersonas
-          .map((p) => `<option value="${escapeHtml(p)}" ${p === bot.persona_id ? 'selected' : ''}>${escapeHtml(p)}</option>`)
+          .map((p) => `<option value="${escapeHtml(p)}" ${p === personaVal ? 'selected' : ''}>${escapeHtml(p)}</option>`)
           .join('');
-        const extraPersona = currentPersonas.includes(bot.persona_id)
+        const extraPersona = currentPersonas.includes(personaVal)
           ? ''
-          : `<option value="${escapeHtml(bot.persona_id)}" selected>${escapeHtml(bot.persona_id)}</option>`;
+          : `<option value="${escapeHtml(personaVal)}" selected>${escapeHtml(personaVal)}</option>`;
 
-        tr.innerHTML = `
-          <td>
-            <span class="badge"><span class="dot ${bot.online ? 'online' : ''}"></span>${bot.online ? '在线' : '离线'}</span>
-          </td>
-          <td>
-            <input type="text" value="${escapeHtml(bot.display_name || '')}" onchange="currentBots[${idx}].display_name = this.value" />
-          </td>
-          <td>
-            <select onchange="currentBots[${idx}].persona_id = this.value">${extraPersona}${optionsHtml}</select>
-          </td>
-          <td>
-            <div class="input-row">
-              <input id="botIdInput_${idx}" type="text" class="mono" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" placeholder="3~16位英文/数字/下划线" value="${escapeHtml(bot.astrbot_id || '')}" ${bot._editingId ? '' : 'readonly style="opacity:0.82;cursor:not-allowed;"'} oninput="currentBots[${idx}].astrbot_id = this.value" />
-              <button class="btn btn-sm" type="button" onclick="copyText(currentBots[${idx}].astrbot_id, 'astrbot_id')">复制</button>
-              <button class="btn btn-sm" type="button" onclick="toggleEditBotId(${idx})">${bot._editingId ? '锁定' : '编辑'}</button>
+        const rev = isReverseMode(mode);
+        const addrPlaceholder = mode === 'BOT_TO_MOD_WSS' ? 'mc.example.org' : '127.0.0.1:6200';
+        const idInvalid = bot.astrbot_id && !MC_ID_RE.test(String(bot.astrbot_id).trim());
+
+        const reverseHtml = rev ? `
+          <div class="bot-reverse-panel">
+            <div class="field">
+              <label>MC 服务地址（无需写协议头）</label>
+              <input
+                type="text"
+                class="mono"
+                placeholder="${addrPlaceholder}"
+                value="${escapeHtml(bot.mod_address || '')}"
+                oninput="currentBots[${idx}].mod_address = this.value; updateBotPreview(${idx}); markDirty();"
+              />
+              <span class="hint">填主机:端口或域名，禁 <code>0.0.0.0</code></span>
             </div>
-          </td>
-          <td>
-            <input type="checkbox" ${bot.enabled ? 'checked' : ''} onchange="currentBots[${idx}].enabled = this.checked" />
-          </td>
-          <td>
-            <button class="btn btn-sm btn-danger" type="button" onclick="removeBotRow(${idx})">删除</button>
-          </td>
-        `;
-        tbody.appendChild(tr);
-      });
-    }
+            <div class="field">
+              <label>路径前缀</label>
+              <input
+                type="text"
+                class="mono"
+                placeholder="/avatar"
+                value="${escapeHtml(bot.mod_path || '/avatar')}"
+                oninput="currentBots[${idx}].mod_path = this.value; updateBotPreview(${idx}); markDirty();"
+              />
+              <span class="hint">默认 <code>/avatar</code></span>
+            </div>
+            <div class="field">
+              <label>目标 player_id</label>
+              <input
+                type="text"
+                class="mono"
+                placeholder="alice"
+                value="${escapeHtml(bot.mod_player_id || '')}"
+                oninput="currentBots[${idx}].mod_player_id = this.value; updateBotPreview(${idx}); markDirty();"
+              />
+              <span class="hint">模组侧该服唯一 ID</span>
+            </div>
+            <div class="field">
+              <label>目标 MC 服务器 Server Token</label>
+              <div class="input-row">
+                <input
+                  type="${bot._showServerToken ? 'text' : 'password'}"
+                  class="mono"
+                  placeholder="目标服签发的全局 server_token"
+                  value="${escapeHtml(bot.server_token || '')}"
+                  oninput="currentBots[${idx}].server_token = this.value; markDirty();"
+                />
+                <button class="btn btn-sm" type="button" onclick="toggleBotServerTokenVisible(${idx})">${bot._showServerToken ? '隐藏' : '显示'}</button>
+              </div>
+              <span class="hint">经 <code>Authorization: Bearer</code> 握手，不回退全局 <code>ws_token</code></span>
+            </div>
+            <div class="bot-preview-line">
+              <span>后台组装连接地址：</span>
+              <code id="botUrlPreview_${idx}">${escapeHtml(assemblePreviewUrl(bot))}</code>
+            </div>
+            ${bot.client_error ? `<div class="bot-err-line">当前状态提示：${escapeHtml(bot.client_error)}</div>` : ''}
+          </div>
+        ` : '';
 
-    function escapeHtml(s) {
-      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const revActionBtn = rev
+          ? (bot.client_active || bot.online
+            ? `<button class="btn btn-sm btn-danger" type="button" onclick="disconnectReverseBot(${idx})">下线</button>`
+            : `<button class="btn btn-sm btn-primary" type="button" onclick="connectReverseBot(${idx})">上线</button>`)
+          : '';
+
+        const item = document.createElement('div');
+        item.className = 'bot-item';
+        item.innerHTML = `
+          <div class="bot-top">
+            <div class="field">
+              <label>状态</label>
+              <div>${renderBotStatusBadge(bot)}</div>
+            </div>
+            <div class="field">
+              <label>显示名称</label>
+              <input type="text" value="${escapeHtml(bot.display_name || '')}" oninput="currentBots[${idx}].display_name = this.value; markDirty();" />
+            </div>
+            <div class="field">
+              <label>绑定人格</label>
+              <select onchange="onBotPersonaChange(${idx}, this.value)">${extraPersona}${optionsHtml}</select>
+            </div>
+            <div class="field">
+              <label>全局唯一 astrbot_id</label>
+              <div class="input-row">
+                <input
+                  id="botIdInput_${idx}"
+                  type="text"
+                  class="mono ${idInvalid ? 'invalid' : ''}"
+                  maxlength="16"
+                  placeholder="3~16位英文/数字/下划线"
+                  value="${escapeHtml(bot.astrbot_id || '')}"
+                  ${bot._editingId ? '' : 'readonly style="opacity:0.84;cursor:not-allowed;"'}
+                  oninput="currentBots[${idx}].astrbot_id = this.value; markDirty();"
+                />
+                <button class="btn btn-sm" type="button" onclick="copyText(currentBots[${idx}].astrbot_id, 'astrbot_id')">复制</button>
+                <button class="btn btn-sm" type="button" onclick="toggleEditBotId(${idx})">${bot._editingId ? '锁定' : '编辑'}</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>连接模式</label>
+              <select onchange="onBotModeChange(${idx}, this.value)">
+                <option value="MOD_TO_BOT" ${mode === 'MOD_TO_BOT' ? 'selected' : ''}>MOD_TO_BOT（模组连插件）</option>
+                <option value="BOT_TO_MOD_WS" ${mode === 'BOT_TO_MOD_WS' ? 'selected' : ''}>BOT_TO_MOD_WS（插件连 ws://）</option>
+                <option value="BOT_TO_MOD_WSS" ${mode === 'BOT_TO_MOD_WSS' ? 'selected' : ''}>BOT_TO_MOD_WSS（插件连 wss://）</option>
+              </select>
+            </div>
+            <div class="bot-actions">
+              ${revActionBtn}
+              <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer;">
+                <input type="checkbox" ${bot.enabled ? 'checked' : ''} onchange="currentBots[${idx}].enabled = this.checked; markDirty();" />
+                启用
+              </label>
+              <button class="btn btn-sm btn-danger" type="button" onclick="removeBotRow(${idx})">删除</button>
+            </div>
+          </div>
+          ${reverseHtml}
+        `;
+        container.appendChild(item);
+      });
     }
 
     async function addBotRow() {
-      const defaultPersona = currentPersonas[0] || 'default';
-      let aid = '';
+      if (isAddingBot) return;
+      isAddingBot = true;
+      const btn = document.getElementById('addBotBtn');
+      if (btn) btn.disabled = true;
       try {
-        const res = await apiPost('generate_bot_id', { persona_id: defaultPersona });
-        aid = res.astrbot_id || '';
-      } catch (_) {}
-      currentBots.push({
-        astrbot_id: aid,
-        display_name: '天使化身',
-        persona_id: defaultPersona,
-        astrbot_ref: 'persona:' + defaultPersona,
-        enabled: true,
-        online: false,
-      });
-      renderBotsTable();
+        const defaultPersona = currentPersonas[0] || 'default';
+        let aid = '';
+        try {
+          const { data } = await apiPostWithMessage('generate_bot_id', { persona_id: defaultPersona });
+          aid = (data && data.astrbot_id) || '';
+        } catch (e) {
+          showToast('自动生成 ID 失败，可手动填写或保存时由服务端生成: ' + (e.message || e), true);
+        }
+        currentBots.push({
+          astrbot_id: aid,
+          display_name: defaultPersona === 'default' ? '天使化身' : defaultPersona,
+          persona_id: defaultPersona,
+          astrbot_ref: 'persona:' + defaultPersona,
+          enabled: true,
+          connection_mode: 'MOD_TO_BOT',
+          mod_address: '',
+          mod_path: '/avatar',
+          mod_player_id: '',
+          server_token: '',
+          online: false,
+          _editingId: !aid,
+        });
+        markDirty();
+        renderBotsList();
+      } finally {
+        isAddingBot = false;
+        if (btn) btn.disabled = false;
+      }
     }
 
     function toggleEditBotId(idx) {
       const bot = currentBots[idx];
       if (!bot) return;
       if (bot._editingId) {
+        const aid = String(bot.astrbot_id || '').trim();
+        if (aid && !MC_ID_RE.test(aid)) {
+          showToast(`假人 ID "${aid}" 格式无效：仅允许 3~16 位英文字母、数字或下划线`, true);
+          return;
+        }
         bot._editingId = false;
-        renderBotsTable();
+        renderBotsList();
         return;
       }
       bot._editingId = true;
-      renderBotsTable();
+      renderBotsList();
       const input = document.getElementById(`botIdInput_${idx}`);
       if (input) {
         input.focus();
@@ -643,9 +960,45 @@
       }
     }
 
-    function removeBotRow(idx) {
+    async function connectReverseBot(idx) {
+      const bot = currentBots[idx];
+      if (!bot) return;
+      if (isDirty) {
+        showToast('当前有未保存修改，请先点击底部「保存配置并热生效」后再上线', true);
+        return;
+      }
+      try {
+        const { data, message } = await apiPostWithMessage('connect_bot', { astrbot_id: bot.astrbot_id });
+        if (data) renderState(data);
+        showToast(message || '已发起上线连接');
+      } catch (e) {
+        showToast('上线失败: ' + (e.message || e), true);
+      }
+    }
+
+    async function disconnectReverseBot(idx) {
+      const bot = currentBots[idx];
+      if (!bot) return;
+      try {
+        const { data, message } = await apiPostWithMessage('disconnect_bot', { astrbot_id: bot.astrbot_id });
+        if (data) renderState(data);
+        showToast(message || '已下线');
+      } catch (e) {
+        showToast('下线失败: ' + (e.message || e), true);
+      }
+    }
+
+    async function removeBotRow(idx) {
+      const bot = currentBots[idx];
+      if (!bot) return;
+      const tip = bot.online
+        ? `假人 "${bot.display_name || bot.astrbot_id}" 当前在线，删除并保存后会立即断开连接。确定删除吗？`
+        : `确定删除假人 "${bot.display_name || bot.astrbot_id || ('第 ' + (idx + 1) + ' 行')}" 吗？`;
+      const ok = await askConfirm(tip, '删除');
+      if (!ok) return;
       currentBots.splice(idx, 1);
-      renderBotsTable();
+      markDirty();
+      renderBotsList();
     }
 
     function renderState(data) {
@@ -656,6 +1009,7 @@
       const c = data.config || {};
       document.getElementById('wsHost').value = c.ws_host || '0.0.0.0';
       document.getElementById('wsPort').value = c.ws_port ?? 6199;
+      document.getElementById('wsPath').value = c.ws_path || '/';
       document.getElementById('wsToken').value = c.ws_token || '';
       document.getElementById('actionWindow').value = c.action_time_window_sec ?? 60;
       document.getElementById('eventRate').value = c.event_rate_limit_sec ?? 1.5;
@@ -663,19 +1017,26 @@
       const tc = c.token_consumption || {};
       document.getElementById('surroundingsMaxEntities').value = tc.surroundings_max_entities ?? 16;
       document.getElementById('bypassAngelHeart').checked = c.bypass_angelheart !== false;
-      document.getElementById('triggerSightPlayer').checked = !!c.trigger_on_sight_player;
       document.getElementById('forwardReplyAsSay').checked = !!c.forward_llm_reply_as_say;
       document.getElementById('autoDiscoverBots').checked = c.auto_discover_bots !== false;
 
       const cp = c.cross_platform || {};
-      document.getElementById('enableImQuery').checked = cp.enable_im_query !== false;
+      document.getElementById('enableImQuery').checked = !!cp.enable_im_query;
       document.getElementById('imQueryWhitelist').value = (cp.im_query_whitelist || []).join('\n');
       document.getElementById('enableImRemoteAction').checked = !!cp.enable_im_remote_action;
       document.getElementById('imRemoteWhitelist').value = (cp.im_remote_action_whitelist || []).join('\n');
 
       currentPersonas = Array.isArray(data.personas) && data.personas.length ? data.personas : ['default'];
-      currentBots = Array.isArray(data.bots) ? data.bots.map((b) => ({ ...b })) : [];
-      renderBotsTable();
+      currentBots = Array.isArray(data.bots) ? data.bots.map((b) => ({
+        ...b,
+        connection_mode: b.connection_mode || 'MOD_TO_BOT',
+        mod_address: b.mod_address || '',
+        mod_path: b.mod_path || '/avatar',
+        mod_player_id: b.mod_player_id || '',
+        server_token: b.server_token || '',
+      })) : [];
+      clearDirty();
+      renderBotsList();
       if (data.token_stats) {
         renderTokenStats(data.token_stats);
       }
@@ -691,30 +1052,23 @@
     function renderTokenStats(stats) {
       const tot = (stats && stats.total) || {};
       const d24 = (stats && stats.last_24h) || {};
-      const callsEl = document.getElementById('statCalls');
-      const durEl = document.getElementById('statAvgDur');
+      document.getElementById('statCalls').innerHTML = `${Number(tot.calls || 0).toLocaleString()} <span class="stat-sub">/ ${Number(d24.calls || 0).toLocaleString()}</span>`;
+      document.getElementById('statAvgDur').textContent = `平均耗时 ${Number(tot.avg_duration_sec || 0).toFixed(2)}s（24h: ${Number(d24.avg_duration_sec || 0).toFixed(2)}s）`;
+
       const inOtherEl = document.getElementById('statInOther');
-      const inOther24El = document.getElementById('statInOther24h');
-      const inCachedEl = document.getElementById('statInCached');
-      const inCached24El = document.getElementById('statInCached24h');
-      const outEl = document.getElementById('statOutput');
-      const out24El = document.getElementById('statOutput24h');
-
-      callsEl.innerHTML = `${Number(tot.calls || 0).toLocaleString()} <span class="stat-sub">/ ${Number(d24.calls || 0).toLocaleString()}</span>`;
-      durEl.textContent = `平均耗时 ${Number(tot.avg_duration_sec || 0).toFixed(2)}s（24h: ${Number(d24.avg_duration_sec || 0).toFixed(2)}s）`;
-
       inOtherEl.textContent = fmtToken(tot.input_other);
       inOtherEl.title = String(tot.input_other || 0);
-      inOther24El.textContent = `近 24h: ${fmtToken(d24.input_other)}`;
+      document.getElementById('statInOther24h').textContent = `近 24h: ${fmtToken(d24.input_other)}`;
 
       const rate = Number(tot.cache_hit_rate || 0).toFixed(1);
       const rate24 = Number(d24.cache_hit_rate || 0).toFixed(1);
-      inCachedEl.innerHTML = `<span title="${Number(tot.input_cached || 0)}">${fmtToken(tot.input_cached)}</span><span class="stat-pill">${rate}%</span>`;
-      inCached24El.textContent = `近 24h: ${fmtToken(d24.input_cached)}（${rate24}%）`;
+      document.getElementById('statInCached').innerHTML = `<span title="${Number(tot.input_cached || 0)}">${fmtToken(tot.input_cached)}</span><span class="stat-pill">${rate}%</span>`;
+      document.getElementById('statInCached24h').textContent = `近 24h: ${fmtToken(d24.input_cached)}（${rate24}%）`;
 
+      const outEl = document.getElementById('statOutput');
       outEl.textContent = fmtToken(tot.output);
       outEl.title = String(tot.output || 0);
-      out24El.textContent = `近 24h: ${fmtToken(d24.output)}`;
+      document.getElementById('statOutput24h').textContent = `近 24h: ${fmtToken(d24.output)}`;
 
       const wrap = document.getElementById('statByBotWrap');
       const tbody = document.getElementById('statByBotTbody');
@@ -759,19 +1113,97 @@
       }
     }
 
+    async function handleRefreshClick() {
+      if (isDirty) {
+        const ok = await askConfirm('当前有未保存的修改，刷新状态会放弃这些修改。确定刷新吗？', '放弃并刷新');
+        if (!ok) return;
+      }
+      await loadState();
+    }
+
+    async function handleResetClick() {
+      if (isDirty) {
+        const ok = await askConfirm('确定放弃所有未保存的修改并恢复为已保存配置吗？', '重置');
+        if (!ok) return;
+      }
+      await loadState();
+      showToast('已重置为已保存配置');
+    }
+
+    function validateReverseFieldsClient(bot) {
+      const addr = String(bot.mod_address || '').trim().replace(/^wss?:\/\//i, '').replace(/\/+$/, '');
+      const path = String(bot.mod_path || '/avatar').trim();
+      const pid = String(bot.mod_player_id || '').trim();
+      if (addr) {
+        if (addr.includes('/')) return '服务地址仅填写 主机:端口 或 域名，路径请填在「路径前缀」';
+        const hostOnly = addr.replace(/^\[|\].*$/g, '').split(':')[0].toLowerCase();
+        if (!hostOnly || hostOnly === '0.0.0.0' || hostOnly === '::') {
+          return '服务地址主机不能为 0.0.0.0 或空';
+        }
+      }
+      if (/[?#\s]/.test(path) || path.includes('..')) {
+        return '路径前缀不能包含空白、?、# 或 ..';
+      }
+      if (pid && (/[/?#\s]/.test(pid) || pid.includes('..'))) {
+        return '目标 player_id 不能包含 /、?、#、.. 或空白';
+      }
+      return null;
+    }
+
     async function saveAll() {
+      if (isSaving) return;
+      if (isAddingBot) {
+        showToast('正在生成新假人 ID，请稍候再保存', true);
+        return;
+      }
+
       const portRaw = document.getElementById('wsPort').value.trim();
       const portNum = portRaw === '' ? 6199 : Number(portRaw);
       if (!Number.isInteger(portNum) || portNum < 1024 || portNum > 65535) {
         showToast('端口必须为 1024~65535 之间的整数（留空默认 6199）', true);
         return;
       }
-      const mcIdRe = /^[A-Za-z0-9_]{3,16}$/;
+
+      const wsPathRaw = document.getElementById('wsPath').value.trim() || '/';
+      if (/[?#\s]/.test(wsPathRaw) || wsPathRaw.includes('..')) {
+        showToast('WS 路径不能包含空白、?、# 或 ..', true);
+        return;
+      }
+
+      const awRaw = document.getElementById('actionWindow').value.trim();
+      const awNum = awRaw === '' ? 60 : Number(awRaw);
+      if (!Number.isInteger(awNum) || awNum < 1 || awNum > 3600) {
+        showToast('定时动作窗口上限必须为 1~3600 之间的整数', true);
+        return;
+      }
+
+      const erRaw = document.getElementById('eventRate').value.trim();
+      const erNum = erRaw === '' ? 1.5 : Number(erRaw);
+      if (!Number.isFinite(erNum) || erNum < 0) {
+        showToast('普通事件最小冷却必须为不小于 0 的数字', true);
+        return;
+      }
+
+      const dcRaw = document.getElementById('damageCd').value.trim();
+      const dcNum = dcRaw === '' ? 2.5 : Number(dcRaw);
+      if (!Number.isFinite(dcNum) || dcNum < 0) {
+        showToast('受击事件最小冷却必须为不小于 0 的数字', true);
+        return;
+      }
+
+      const maxEntitiesRaw = document.getElementById('surroundingsMaxEntities').value.trim();
+      const maxEntities = maxEntitiesRaw === '' ? 16 : Number(maxEntitiesRaw);
+      if (!Number.isInteger(maxEntities) || maxEntities < 1 || maxEntities > 64) {
+        showToast('状态查询实体上限必须为 1~64 的整数（留空默认 16）', true);
+        return;
+      }
+
       const seenIds = new Set();
       for (let i = 0; i < currentBots.length; i++) {
-        const aid = String(currentBots[i].astrbot_id || '').trim();
-        if (aid && !mcIdRe.test(aid)) {
-          showToast(`第 ${i + 1} 行假人 ID "${aid}" 格式无效：仅允许 3~16 位英文字母、数字或下划线（不能含中文）`, true);
+        const b = currentBots[i];
+        const aid = String(b.astrbot_id || '').trim();
+        if (aid && !MC_ID_RE.test(aid)) {
+          showToast(`第 ${i + 1} 行假人 ID "${aid}" 格式无效：仅允许 3~16 位英文字母、数字或下划线`, true);
           return;
         }
         if (aid && seenIds.has(aid)) {
@@ -779,23 +1211,25 @@
           return;
         }
         if (aid) seenIds.add(aid);
+        if (isReverseMode(b.connection_mode)) {
+          const revErr = validateReverseFieldsClient(b);
+          if (revErr) {
+            showToast(`第 ${i + 1} 行假人反向配置无效：${revErr}`, true);
+            return;
+          }
+        }
       }
-      const maxEntitiesRaw = document.getElementById('surroundingsMaxEntities').value.trim();
-      const maxEntities = maxEntitiesRaw === '' ? 16 : Number(maxEntitiesRaw);
-      if (!Number.isInteger(maxEntities) || maxEntities < 1 || maxEntities > 64) {
-        showToast('状态查询实体上限必须为 1~64 的整数（留空默认 16）', true);
-        return;
-      }
+
       const payload = {
         config: {
           ws_host: document.getElementById('wsHost').value.trim() || '0.0.0.0',
           ws_port: portNum,
+          ws_path: wsPathRaw,
           ws_token: document.getElementById('wsToken').value.trim(),
-          action_time_window_sec: Number(document.getElementById('actionWindow').value) || 60,
-          event_rate_limit_sec: Number(document.getElementById('eventRate').value),
-          damage_cooldown_sec: Number(document.getElementById('damageCd').value),
+          action_time_window_sec: awNum,
+          event_rate_limit_sec: erNum,
+          damage_cooldown_sec: dcNum,
           bypass_angelheart: document.getElementById('bypassAngelHeart').checked,
-          trigger_on_sight_player: document.getElementById('triggerSightPlayer').checked,
           forward_llm_reply_as_say: document.getElementById('forwardReplyAsSay').checked,
           auto_discover_bots: document.getElementById('autoDiscoverBots').checked,
           token_consumption: {
@@ -808,14 +1242,38 @@
             im_remote_action_whitelist: document.getElementById('imRemoteWhitelist').value.split('\n').map((s) => s.trim()).filter(Boolean),
           },
         },
-        bots: currentBots,
+        bots: currentBots.map((b) => ({
+          astrbot_id: String(b.astrbot_id || '').trim(),
+          display_name: String(b.display_name || '').trim(),
+          persona_id: String(b.persona_id || 'default').trim() || 'default',
+          astrbot_ref: String(b.astrbot_ref || '').trim(),
+          enabled: !!b.enabled,
+          connection_mode: b.connection_mode || 'MOD_TO_BOT',
+          mod_address: String(b.mod_address || '').trim(),
+          mod_path: String(b.mod_path || '/avatar').trim() || '/avatar',
+          mod_player_id: String(b.mod_player_id || '').trim(),
+          server_token: String(b.server_token || '').trim(),
+        })),
       };
+
+      isSaving = true;
+      const saveBtn = document.getElementById('saveBtn');
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = '保存中...';
+      }
       try {
-        const updated = await apiPost('save', payload);
+        const { data: updated, message } = await apiPostWithMessage('save', payload);
         renderState(updated);
-        showToast('配置已保存并热生效');
+        showToast(message || '配置已保存并热生效');
       } catch (e) {
         showToast('保存失败: ' + (e.message || e), true);
+      } finally {
+        isSaving = false;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = '保存配置并热生效';
+        }
       }
     }
 

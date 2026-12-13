@@ -9,6 +9,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 PROTOCOL_VERSION = 1
 
@@ -27,6 +28,19 @@ MSG_STATE_REPORT = "state_report"
 MSG_EVENT = "event"
 MSG_ERROR = "error"
 MSG_BATCH = "batch"
+MSG_TASK_ACK = "task_ack"
+
+CONN_MODE_MOD_TO_BOT = "MOD_TO_BOT"
+CONN_MODE_BOT_TO_MOD_WS = "BOT_TO_MOD_WS"
+CONN_MODE_BOT_TO_MOD_WSS = "BOT_TO_MOD_WSS"
+
+VALID_CONNECTION_MODES = frozenset(
+    {
+        CONN_MODE_MOD_TO_BOT,
+        CONN_MODE_BOT_TO_MOD_WS,
+        CONN_MODE_BOT_TO_MOD_WSS,
+    }
+)
 
 VALID_TYPES = frozenset(
     {
@@ -40,6 +54,7 @@ VALID_TYPES = frozenset(
         MSG_EVENT,
         MSG_ERROR,
         MSG_BATCH,
+        MSG_TASK_ACK,
     }
 )
 
@@ -238,3 +253,189 @@ def build_error(code: str, message: str, *, fatal: bool = False) -> Envelope:
         {"code": code, "message": message, "fatal": fatal},
         direction=DIR_S2C,
     )
+
+
+def build_task_ack(task_id: str) -> Envelope:
+    """构造 s2c 独立 task_ack 回执信封。"""
+    return make_envelope(
+        MSG_TASK_ACK,
+        {"task_id": str(task_id).strip()},
+        direction=DIR_S2C,
+    )
+
+
+def normalize_connection_mode(raw: Any) -> str:
+    """规范化插件侧假人连接模式（三模式镜像：MOD_TO_BOT / BOT_TO_MOD_WS / BOT_TO_MOD_WSS）。"""
+    val = str(raw or "").strip().upper()
+    if val in VALID_CONNECTION_MODES:
+        return val
+    # 兼容误填模组侧正向模式名
+    if val in ("MOD_TO_BOT_WS", "MOD_TO_BOT_WSS"):
+        return CONN_MODE_MOD_TO_BOT
+    return CONN_MODE_MOD_TO_BOT
+
+
+def is_reverse_connection_mode(mode: Any) -> bool:
+    return normalize_connection_mode(mode) in (
+        CONN_MODE_BOT_TO_MOD_WS,
+        CONN_MODE_BOT_TO_MOD_WSS,
+    )
+
+
+def normalize_ws_path(raw: Any, default: str = "/") -> tuple[str, str | None]:
+    """规范化 WebSocket 服务端监听路径，默认 '/'。"""
+    if raw is None:
+        return default, None
+    s = str(raw).strip()
+    if not s:
+        return default, None
+    if any(ch in s for ch in ("?", "#", " ", "\t", "\r", "\n")):
+        return default, f"WS 路径 {s!r} 不能包含空白、'?' 或 '#'"
+    if ".." in s:
+        return default, f"WS 路径 {s!r} 不能包含 '..'"
+    if not s.startswith("/"):
+        s = "/" + s
+    while "//" in s:
+        s = s.replace("//", "/")
+    if len(s) > 1 and s.endswith("/"):
+        s = s.rstrip("/")
+    return s, None
+
+
+_FORBIDDEN_CONNECT_HOSTS = frozenset({"0.0.0.0", "::", "[::]", ""})
+_SENSITIVE_QUERY_KEYS = frozenset({"token", "server_token", "bot_token", "auth", "authorization", "key"})
+
+
+def redact_url(url: str) -> str:
+    """对 URL 做日志脱敏：移除 userinfo 与查询参数。"""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlsplit(raw)
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = f"{host}:{parsed.port}" if parsed.port else host
+        return urlunsplit((parsed.scheme, netloc, parsed.path or "/", "", ""))
+    except Exception:
+        return "<invalid-url>"
+
+
+def validate_mod_ws_url(url: Any, mode: str) -> tuple[str, str | None]:
+    """校验反向连接（BOT_TO_MOD_WS / BOT_TO_MOD_WSS）的目标 MC 桥接地址。"""
+    norm_mode = normalize_connection_mode(mode)
+    raw = str(url or "").strip()
+    if not raw:
+        return "", "反向连接地址不能为空"
+
+    try:
+        parsed = urlsplit(raw)
+    except Exception as exc:
+        return "", f"反向连接地址格式无效: {exc}"
+
+    scheme = (parsed.scheme or "").lower()
+    expected_scheme = "wss" if norm_mode == CONN_MODE_BOT_TO_MOD_WSS else "ws"
+    if scheme != expected_scheme:
+        return "", f"{norm_mode} 模式要求地址以 {expected_scheme}:// 开头（当前为 {scheme or '无协议头'}）"
+
+    if parsed.username or parsed.password:
+        return "", "连接地址禁止包含用户名或密码凭证，请使用独立的 Server Token"
+
+    host = (parsed.hostname or "").strip().lower()
+    if host in _FORBIDDEN_CONNECT_HOSTS:
+        return "", f"连接目标主机不能为 {host or '空'}（0.0.0.0 不能作为连接目标）"
+
+    try:
+        port = parsed.port
+    except ValueError:
+        return "", "连接地址端口号无效"
+    if port is not None and not (1 <= port <= 65535):
+        return "", f"连接地址端口 {port} 超出有效范围 (1~65535)"
+
+    if parsed.query:
+        for key, _ in parse_qsl(parsed.query, keep_blank_values=True):
+            if key.strip().lower() in _SENSITIVE_QUERY_KEYS:
+                return "", "禁止将 Token 放入 URL 查询参数中，请填写到 Server Token 字段"
+
+    if parsed.fragment:
+        return "", "连接地址不能包含 '#' 片段"
+
+    return raw, None
+
+
+DEFAULT_MOD_WS_PATH = "/avatar"
+
+
+def normalize_mod_path(raw: Any, default: str = DEFAULT_MOD_WS_PATH) -> tuple[str, str | None]:
+    """规范化 B2M 路径前缀（默认 /avatar）。"""
+    if raw is None:
+        return default, None
+    s = str(raw).strip()
+    if not s:
+        return default, None
+    return normalize_ws_path(s, default=default)
+
+
+def build_mod_ws_url(
+    mode: str,
+    address: Any,
+    path: Any = DEFAULT_MOD_WS_PATH,
+    player_id: Any = "",
+) -> tuple[str, str | None]:
+    """根据连接模式、服务地址、路径前缀与目标 player_id 组装完整的 B2M WebSocket URL。"""
+    norm_mode = normalize_connection_mode(mode)
+    scheme = "wss" if norm_mode == CONN_MODE_BOT_TO_MOD_WSS else "ws"
+
+    raw_addr = str(address or "").strip()
+    if not raw_addr:
+        return "", "对端 MC 服务地址不能为空（例如 127.0.0.1:6200 或 mc.example.org）"
+
+    # 兼容用户习惯性带入 ws:// 或 wss:// 前缀
+    if raw_addr.lower().startswith("ws://"):
+        raw_addr = raw_addr[5:].strip()
+    elif raw_addr.lower().startswith("wss://"):
+        raw_addr = raw_addr[6:].strip()
+    elif "://" in raw_addr:
+        return "", "对端 MC 服务地址无需填写 http:// 等非 WS 协议头，直接填 主机:端口 或 域名"
+
+    raw_addr = raw_addr.rstrip("/")
+    if "/" in raw_addr:
+        return "", "服务地址仅填写 主机:端口 或 域名，路径请填在「路径前缀」字段"
+
+    norm_path, path_err = normalize_mod_path(path, default=DEFAULT_MOD_WS_PATH)
+    if path_err:
+        return "", path_err
+
+    pid = str(player_id or "").strip().strip("/")
+    if not pid:
+        return "", "目标假人 player_id 不能为空"
+    if any(ch in pid for ch in ("/", "?", "#", " ", "\t", "\r", "\n")) or ".." in pid:
+        return "", f"目标假人 player_id {pid!r} 不能包含 '/', '?', '#', '..' 或空白字符"
+
+    full_path = f"/{pid}" if norm_path == "/" else f"{norm_path}/{pid}"
+    assembled = f"{scheme}://{raw_addr}{full_path}"
+    return validate_mod_ws_url(assembled, norm_mode)
+
+
+def split_mod_ws_url(url: Any) -> tuple[str, str, str]:
+    """将旧版完整 mod_ws_url 拆解为 (address, path_prefix, player_id)，便于旧配置平滑迁移。"""
+    raw = str(url or "").strip()
+    if not raw:
+        return "", DEFAULT_MOD_WS_PATH, ""
+    try:
+        parsed = urlsplit(raw)
+        host = parsed.hostname or ""
+        if not host:
+            return "", DEFAULT_MOD_WS_PATH, ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        addr = f"{host}:{parsed.port}" if parsed.port else host
+        segs = [seg for seg in (parsed.path or "").split("/") if seg]
+        if not segs:
+            return addr, DEFAULT_MOD_WS_PATH, ""
+        pid = segs[-1]
+        prefix = "/" + "/".join(segs[:-1]) if len(segs) > 1 else "/"
+        return addr, prefix, pid
+    except Exception:
+        return "", DEFAULT_MOD_WS_PATH, ""

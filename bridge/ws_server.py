@@ -9,27 +9,20 @@ from typing import Any, Awaitable, Callable
 from aiohttp import WSMsgType, web
 
 from .action_dispatcher import ActionDispatcher
+from .envelope_handler import BridgeEnvelopeHandler, EventCallback
 from .instance_registry import InstanceRegistry, LiveConnection
 from .protocol import (
-    DIR_S2C,
+    CONN_MODE_MOD_TO_BOT,
     MSG_AUTH,
-    MSG_BATCH,
-    MSG_EVENT,
-    MSG_HEARTBEAT,
-    MSG_QUERY_RESULT,
-    MSG_STATE_REPORT,
-    Envelope,
     ProtocolError,
     build_auth_result,
-    build_error,
     check_protocol_range,
     extract_astrbot_id,
-    make_envelope,
+    normalize_connection_mode,
+    normalize_ws_path,
     parse_envelope,
     verify_token,
 )
-
-EventCallback = Callable[[str, Envelope], Awaitable[None]]
 
 
 class BridgeWebSocketServer:
@@ -41,6 +34,7 @@ class BridgeWebSocketServer:
         host: str,
         port: int,
         token: str,
+        path: str = "/",
         registry: InstanceRegistry,
         dispatcher: ActionDispatcher,
         on_game_event: EventCallback,
@@ -52,6 +46,8 @@ class BridgeWebSocketServer:
         self.host = host
         self.port = port
         self.token = token
+        norm_path, _ = normalize_ws_path(path)
+        self.path = norm_path
         self.registry = registry
         self.dispatcher = dispatcher
         self.on_game_event = on_game_event
@@ -59,6 +55,12 @@ class BridgeWebSocketServer:
         self.auth_timeout_sec = auth_timeout_sec
         self.policy_provider = policy_provider
         self.on_disconnect = on_disconnect
+        self._envelope_handler = BridgeEnvelopeHandler(
+            dispatcher=dispatcher,
+            on_game_event=on_game_event,
+            logger=logger,
+            registry=registry,
+        )
 
         self._app: web.Application | None = None
         self._runner: web.AppRunner | None = None
@@ -74,7 +76,9 @@ class BridgeWebSocketServer:
 
     async def start(self) -> None:
         self._app = web.Application()
-        self._app.router.add_get("/", self._handle_ws)
+        self._app.router.add_get(self.path, self._handle_ws)
+        if self.path != "/":
+            self._app.router.add_get(self.path + "/", self._handle_ws)
         self._runner = web.AppRunner(self._app, access_log=None)
         await self._runner.setup()
         self._site = web.TCPSite(self._runner, self.host, self.port)
@@ -82,7 +86,7 @@ class BridgeWebSocketServer:
         if self._site._server and self._site._server.sockets:
             self._actual_port = self._site._server.sockets[0].getsockname()[1]
         self.logger.info(
-            f"[angel_avatar] WebSocket 服务已启动: ws://{self.host}:{self.actual_port}/"
+            f"[angel_avatar] WebSocket 服务已启动: ws://{self.host}:{self.actual_port}{self.path}"
         )
 
     async def close(self) -> None:
@@ -204,6 +208,18 @@ class BridgeWebSocketServer:
             await ws.close(code=4003, message=b"unknown astrbot_id")
             return "", None
 
+        bot_mode = normalize_connection_mode(getattr(bot, "connection_mode", CONN_MODE_MOD_TO_BOT))
+        if bot_mode != CONN_MODE_MOD_TO_BOT:
+            await self._send_safe(
+                ws,
+                build_auth_result(
+                    ok=False,
+                    error=f"假人 {astrbot_id!r} 当前已配置为反向连接模式 ({bot_mode})，不接受模组正向接入",
+                ).to_json(),
+            )
+            await ws.close(code=4003, message=b"bot configured for reverse mode")
+            return "", None
+
         async def _send(text: str) -> None:
             await ws.send_str(text)
 
@@ -221,7 +237,22 @@ class BridgeWebSocketServer:
                 "player_id": env.payload.get("player_id", ""),
             },
         )
-        await self.registry.register_connection(conn)
+        registered = await self.registry.register_connection(conn)
+        if not registered:
+            await self._send_safe(
+                ws,
+                build_auth_result(
+                    ok=False,
+                    astrbot_id=astrbot_id,
+                    error="already_connected",
+                ).to_json(),
+            )
+            await ws.close(code=4009, message=b"already_connected")
+            self.logger.info(
+                f"[angel_avatar] 拒绝重复正向连接 '{astrbot_id}'（已有健康连接占用，返回 already_connected）"
+            )
+            return "", None
+
         policy = self.policy_provider() if self.policy_provider else None
         await ws.send_str(
             build_auth_result(ok=True, astrbot_id=astrbot_id, plugin_policy=policy).to_json()
@@ -234,53 +265,7 @@ class BridgeWebSocketServer:
     async def _handle_text_frame(
         self, astrbot_id: str, conn: LiveConnection, raw: str | bytes
     ) -> None:
-        try:
-            env = parse_envelope(raw)
-        except ProtocolError as exc:
-            await conn.send_text(build_error(exc.code, exc.message).to_json())
-            return
-        await self._dispatch_envelope(astrbot_id, conn, env)
-
-    async def _dispatch_envelope(
-        self, astrbot_id: str, conn: LiveConnection, env: Envelope
-    ) -> None:
-        if env.type == MSG_HEARTBEAT:
-            conn.last_heartbeat_at = time.time()
-            reply = make_envelope(
-                MSG_HEARTBEAT,
-                {"seq": env.payload.get("seq", 0), "server_ts": int(time.time() * 1000)},
-                direction=DIR_S2C,
-            )
-            await conn.send_text(reply.to_json())
-            return
-
-        if env.type == MSG_QUERY_RESULT:
-            self.dispatcher.handle_query_result(astrbot_id, env.payload)
-            return
-
-        if env.type == MSG_BATCH:
-            items = env.payload.get("items")
-            if isinstance(items, list):
-                for item in items:
-                    if not isinstance(item, dict):
-                        continue
-                    try:
-                        sub_env = Envelope(
-                            v=env.v,
-                            id=str(item.get("id") or env.id),
-                            dir=env.dir,
-                            type=str(item.get("type") or MSG_STATE_REPORT),
-                            ts=int(item.get("ts") or env.ts),
-                            payload=dict(item.get("payload") or {}),
-                        )
-                        await self._dispatch_envelope(astrbot_id, conn, sub_env)
-                    except Exception as exc:
-                        self.logger.debug(f"[angel_avatar] 跳过无效 batch 项: {exc}")
-            return
-
-        if env.type in (MSG_STATE_REPORT, MSG_EVENT):
-            await self.on_game_event(astrbot_id, env)
-            return
+        await self._envelope_handler.handle_frame(astrbot_id, conn, raw)
 
     @staticmethod
     async def _send_safe(ws: web.WebSocketResponse, text: str) -> None:

@@ -20,7 +20,7 @@ QUERY_TARGETS = frozenset(
         "hotbar",
         "inventory",
         "world_env",
-        "surroundings",
+        "entities",
     }
 )
 
@@ -35,18 +35,12 @@ class ActionTask:
 
     action: str
     args: dict[str, Any] = field(default_factory=dict)
-    start_time: int = 0
-    end_time: int = 0
 
     def to_task_dict(self) -> dict[str, Any]:
-        item: dict[str, Any] = {
+        return {
             "action": self.action,
             "args": dict(self.args),
         }
-        if self.start_time > 0 or self.end_time > 0:
-            item["start_time"] = self.start_time
-            item["end_time"] = self.end_time
-        return item
 
 
 @dataclass(slots=True)
@@ -57,7 +51,8 @@ class ScheduledJob:
     tasks: list[ActionTask]
 
 
-_TASK_ENVELOPE_KEYS = frozenset({"action", "args", "start_time", "end_time"})
+_TASK_ENVELOPE_KEYS = frozenset({"action", "args"})
+_FORBIDDEN_TIME_KEYS = frozenset({"start_time", "end_time", "timeout_ticks"})
 _SCHEDULE_ENVELOPE_KEYS = frozenset({"delay_sec", "at_sec", "actions"})
 
 
@@ -80,9 +75,24 @@ def _coerce_action_task(
             f"可用能力: {sorted(allowed_actions)}"
         )
 
+    for bad_key in _FORBIDDEN_TIME_KEYS:
+        if bad_key in raw:
+            raise ActionValidationError(
+                f"{index_label} 不允许携带已移除字段 '{bad_key}'（含 0 也会被模组拒绝）；"
+                "请改用 schedule 或原语自身的 duration_ticks / args.queue / args.preempt"
+            )
+
     raw_args = raw.get("args")
     if raw_args is not None and not isinstance(raw_args, dict):
         raise ActionValidationError(f"{index_label}.args 必须为 JSON 对象")
+
+    if isinstance(raw_args, dict):
+        for bad_key in _FORBIDDEN_TIME_KEYS:
+            if bad_key in raw_args:
+                raise ActionValidationError(
+                    f"{index_label}.args 不允许携带已移除字段 '{bad_key}'（含 0 也会被模组拒绝）；"
+                    "请改用 schedule 或原语自身的 duration_ticks / args.queue / args.preempt"
+                )
 
     # 兼容 LLM 将动作参数拍平到顶层的写法（如 {"action":"say","text":"..."}）；显式 args 字段优先
     normalized_args: dict[str, Any] = {
@@ -91,23 +101,9 @@ def _coerce_action_task(
     if isinstance(raw_args, dict):
         normalized_args.update(raw_args)
 
-    start_time = raw.get("start_time", 0)
-    if not isinstance(start_time, int) or isinstance(start_time, bool) or start_time < 0:
-        raise ActionValidationError(f"{index_label}.start_time 必须为 >= 0 的整数 tick")
-
-    end_time = raw.get("end_time", 0)
-    if not isinstance(end_time, int) or isinstance(end_time, bool) or end_time < 0:
-        raise ActionValidationError(f"{index_label}.end_time 必须为 >= 0 的整数 tick")
-    if start_time > 0 and end_time > 0 and end_time < start_time:
-        raise ActionValidationError(
-            f"{index_label}.end_time({end_time}) 不能小于 start_time({start_time})"
-        )
-
     return ActionTask(
         action=action,
         args=normalized_args,
-        start_time=start_time,
-        end_time=end_time,
     )
 
 
@@ -280,13 +276,13 @@ class ActionDispatcher:
             raise ActionValidationError(f"假人 '{astrbot_id}' 当前未连接（不在线）")
 
         clean_params: dict[str, Any] = {}
-        if target_l == "surroundings" and params and params.get("radius") is not None:
+        if target_l == "entities" and params and params.get("radius") is not None:
             radius_raw = params["radius"]
             if not isinstance(radius_raw, (int, float)) or isinstance(radius_raw, bool):
-                raise ActionValidationError("surroundings.radius 必须为数字")
+                raise ActionValidationError("entities.radius 必须为数字")
             radius = float(radius_raw)
             if not (1.0 <= radius <= 24.0):
-                raise ActionValidationError("surroundings.radius 必须在 1.0 ~ 24.0 之间")
+                raise ActionValidationError("entities.radius 必须在 1.0 ~ 24.0 之间")
             clean_params["radius"] = radius
 
         request_id = f"req_{uuid.uuid4().hex[:12]}"
@@ -383,9 +379,11 @@ class ActionDispatcher:
 
         return {
             "ok": True,
+            "dispatched_only": True,
             "astrbot_id": astrbot_id,
-            "cancelled_previous": cancelled_count,
+            "request_id": dispatched_batch_id,
             "dispatched_batch_id": dispatched_batch_id,
+            "cancelled_previous": cancelled_count,
             "immediate_actions": [t.action for t in immediate_tasks],
             "scheduled": scheduled_summary,
         }

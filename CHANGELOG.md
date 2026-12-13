@@ -1,0 +1,78 @@
+# 更新日志（Changelog）
+
+本文件遵循 AstrBot 插件市场官方更新日志规范（插件根目录 `CHANGELOG.md`），用于在 AstrBot WebUI 插件管理页展示各版本变更记录。
+
+---
+
+## [1.1.0-beta] - 2026-12-13
+
+> **破坏性更新（Breaking Change）**：本版本重构了网络连接模型与独立配置页交互，**仅兼容模组 `1.2.0-beta` 及以上版本**。请同步升级 Minecraft 服务端与客户端模组至 `1.2.0-beta`+。
+
+### 新增
+- **双向 WebSocket 三模式支持**（与模组 `1.2.0-beta` 镜像对齐）：
+  - `MOD_TO_BOT`（默认）：插件作为明文 WS 服务端，复用插件实例全局 `ws_token`；公网 `wss://` 交由外部反代（Caddy / Nginx 等）终止 TLS。
+  - `BOT_TO_MOD_WS` / `BOT_TO_MOD_WSS`：插件作为客户端主动连模组，按假人拆分填写 **服务地址 + 路径前缀（默认 `/avatar`）+ 目标 `player_id`** 与目标 MC 服务器签发的 `server_token`，后台按模式自动拼接完整 `ws://`/`wss://` URL 并通过 HTTP `Authorization: Bearer <server_token>` 握手；缺失 `server_token` 时不建联且绝不回退全局 `ws_token`。反向模式下不自动连接，由独立配置页的「上线 / 下线」按钮手动控制，断线后按指数退避重连（总时限 5 分钟，重新点击上线重置计时）。
+- **防抢占与占用状态区分**：
+  - M2B 按 `astrbot_id` 原子占用、健康旧连接优先：已有连接时直接拒绝新连接（`auth_result` 返回 `ok=false, error="already_connected"`），不重置旧快照 `seq`、不断开旧连接、不触发旧会话清理；
+  - B2M 独立识别模组返回的 `HTTP 409`（已被占用）与 `HTTP 401/403`（凭据错误），在配置页分开提示并退避重试。
+- **实体感知协议迁移至 `entities`**（破坏性变更，移除旧 `surroundings`）：
+  - `state_report.kind`、`query.target`、`query_result.target` 统一迁移为 `entities`（半径 1~24，默认 16 格），普通 `periodic` 快照静默覆盖缓存（空列表清空、缺失可选字段不沿用旧值）不唤醒 LLM；
+  - 适配 `1.2.0-beta` 实体扩展字段（`uuid`、`channel`、`facing_deg`、`radial_speed`/`tangential_speed`/`vertical_speed`、活体/玩家/假人/特殊实体附加字段），并在 `system_prompt` 中同步更新字段语义说明，避免与模组版本不一致。
+- **任务运行态与完成回执协议（`runtime` + `task_finished` / `task_ack`，破坏性变更）**：
+  - `runtime` 改为完整可覆盖快照（移除 `done`、`active_targets` 及 `start_time`/`end_time`/`timeout_ticks`，缺失 `cooldowns` 时清空；`target_uuid` 仅关联最新 `entities[].uuid`）；
+  - `mc_action` 移除并拒绝 `start_time`/`end_time`/`timeout_ticks`（含 `0`），返回值新增 `request_id` 与 `dispatched_only: true`，明确区分已投递与执行成功；保留 `schedule` 与 `args.queue`/`args.preempt`/`duration_ticks`；
+  - 协议新增 `s2c` 独立信封 `task_ack`，按假人与 `task_id` 跨重连去重（不依赖 32 条展示缓存）、同连接回执（含首次最多 4 次 ACK，写缓存失败不发 ACK）；支持 `request_id`/`task_index`/`message`/`reason`/`finish_cause`/`result` 与新终态集合（`completed`/`failed`/`rejected`/`cancelled`/`preempted`/`skipped`，移除通用 `timeout`）；仅首次收到且 `notify=true` 时唤醒模型，拒绝等终态默认静默记录。
+- **事件筛选与 `damage.nearby` 边界（破坏性变更）**：
+  - 移除已下线的 `sight_player` 事件及 `trigger_on_sight_player` 配置项；
+  - `damage.nearby` 仅用于当次受击提示，不再写回 `nearby_entities` 避免覆盖完整 `entities` 缓存。
+- **可选监听路径 `ws_path`**（默认 `/`）：方便在外部反向代理下挂载子路径（如 `/angelavatar`）。
+- **状态查询实体上限可配置**：新增 `token_consumption.surroundings_max_entities`（1~64，默认 16）。
+- **文档补充**：在 `README.md` 新增 Caddy / Nginx 反代模板与 Docker `127.0.0.1:6199:6199` 安全映射示例。
+
+### 优化
+- **独立配置页交互升级**：
+  - 假人列表支持卡片式展开反向连接配置（拆分为服务地址、路径前缀、目标 `player_id` 与实时组装 URL 预览）及连接状态/占用/错误提示；
+  - 在 `BOT_TO_MOD_WS` 与 `BOT_TO_MOD_WSS` 之间切换时自动切换 `ws://` ↔ `wss://` 前缀并保留已填字段；切回 `MOD_TO_BOT` 时保留已填配置不丢失；
+  - 增加未保存修改提示、刷新/重置/删除确认框与保存防连点保护。
+
+### 修复
+- 修复首次进入独立配置页不自动扫描人格、以及手动新增/切换人格后保存导致重复生成或覆盖假人条目的 Bug（现每次进入页面自动扫描并追加新增人格的默认假人）。
+- 修复独立配置页与后端 API 中 `enable_im_query` 默认值与 schema 不一致（静默开启）的问题。
+- 修复多项表单数值校验漏洞、非 JSON 响应报错、确认框快捷键误触、IPv6 地址拼接及 SQLite 统计查询阻塞事件循环的问题。
+
+---
+
+## [1.0.6-beta] - 2026-12-09
+
+### 修复
+- 独立配置页移除误导性的 `astrbot_id`/背包绑定警告。
+- 使用页面自绘确认框替代被 iframe sandbox 拦截的原生 `window.confirm`，并清理示例占位文本。
+
+---
+
+## [1.0.5-beta] - 2026-12-09
+
+### 新增
+- 支持 AstrBot `cron` / `future_task` 定时唤醒识别与虚拟平台注册，使假人可正常使用定时任务并在 `future_task` 调用期间保持一致的创建者身份以便删除自己创建的任务。
+
+### 变更
+- CI Release 流程改为发布正式 GitHub Release（非 prerelease），便于版本检测。
+
+---
+
+## [1.0.4-beta] - 2026-12-08
+
+### 新增
+- 适配模组 `v1.1.2-beta` 的 `task_finished` 任务结束事件格式化。
+
+### 优化
+- 大幅优化 Token 消耗与上下文体积：去重 `on_llm_request` 注入、精简 `query_avatar_state` 返回体（去除原版 `minecraft:` 前缀并限制实体数量）、上下文裁剪新增字符预算与思考内容压缩。
+- `cross_platform.enable_im_query` 默认值改为关闭（`false`）。
+
+---
+
+## [1.0.3-beta] - 2026-12-07
+
+### 新增
+- 接入 GitHub Actions 自动发布工作流（推送 `v*` tag 自动跑测试并创建 Release）。
+- 新增假人断连定时任务与事件队列清理机制、自主空闲巡检配置项及独立配置页 Token 统计监控。

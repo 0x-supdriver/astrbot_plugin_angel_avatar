@@ -24,8 +24,10 @@ from .bridge.protocol import (
     Envelope,
     generate_ws_token,
     make_envelope,
+    normalize_ws_path,
     validate_port,
 )
+from .bridge.ws_client import BridgeWebSocketClientManager
 from .bridge.ws_server import BridgeWebSocketServer
 from .core.action_tool import McActionTool
 from .core.context_builder import (
@@ -82,6 +84,14 @@ class AngelAvatarPlugin(Star):
         self._ws_server: BridgeWebSocketServer | None = None
         self._ws_host: str = ""
         self._ws_port: int = 0
+        self._ws_path: str = "/"
+        self._ws_client_mgr = BridgeWebSocketClientManager(
+            registry=self.registry,
+            dispatcher=self.dispatcher,
+            on_game_event=self._handle_game_envelope,
+            logger=logger,
+            on_disconnect=self._handle_bot_disconnect,
+        )
         self._sync_lock = asyncio.Lock()
         self._idle_task: asyncio.Task[None] | None = None
         self._last_autonomous_at: dict[str, float] = {}
@@ -199,7 +209,6 @@ class AngelAvatarPlugin(Star):
         return {
             "event_rate_limit_sec": float(self.config.get("event_rate_limit_sec", 1.5) or 0.0),
             "damage_cooldown_sec": float(self.config.get("damage_cooldown_sec", 2.5) or 0.0),
-            "trigger_on_sight_player": bool(self.config.get("trigger_on_sight_player", False)),
             "action_time_window_sec": int(self._get_action_window_sec()),
         }
 
@@ -211,11 +220,17 @@ class AngelAvatarPlugin(Star):
             self.config["ws_port"] = port
             self._save_config_if_supported()
 
+        path, path_err = normalize_ws_path(self.config.get("ws_path", "/"))
+        if path_err:
+            logger.warning(f"[angel_avatar] {path_err}，已回退默认路径 /")
+            self.config["ws_path"] = path
+            self._save_config_if_supported()
+
         self._ensure_ws_token()
         token = str(self.config.get("ws_token") or "").strip()
 
         if self._ws_server is not None:
-            if host == self._ws_host and port == self._ws_port:
+            if host == self._ws_host and port == self._ws_port and path == self._ws_path:
                 self._ws_server.update_token(token)
                 return
             await self._ws_server.close()
@@ -224,6 +239,7 @@ class AngelAvatarPlugin(Star):
         self._ws_server = BridgeWebSocketServer(
             host=host,
             port=port,
+            path=path,
             token=token,
             registry=self.registry,
             dispatcher=self.dispatcher,
@@ -234,7 +250,14 @@ class AngelAvatarPlugin(Star):
         )
         self._ws_host = host
         self._ws_port = port
+        self._ws_path = path
         await self._ws_server.start()
+
+    async def _sync_reverse_clients(self) -> None:
+        try:
+            await self._ws_client_mgr.sync_bots(self.registry.list_bots())
+        except Exception as exc:
+            logger.error(f"[angel_avatar] 同步反向 WebSocket 客户端失败: {exc}", exc_info=True)
 
     async def _handle_bot_disconnect(self, astrbot_id: str) -> None:
         """假人断连时清理其定时任务与待处理事件队列，避免离线空转。"""
@@ -287,12 +310,14 @@ class AngelAvatarPlugin(Star):
             await self._ensure_ws_server()
         except Exception as exc:
             logger.error(f"[angel_avatar] 启动 WebSocket 服务失败: {exc}", exc_info=True)
+        await self._sync_reverse_clients()
         self._ensure_autonomous_idle_task()
 
     async def _on_config_saved_async(self) -> None:
         await self._refresh_registry_from_astrbot()
         self._check_global_whitelist_hint()
         await self._ensure_ws_server()
+        await self._sync_reverse_clients()
 
     def on_config_saved(self) -> None:
         """WebUI 保存插件配置后热更新唯一事实源、Token 与监听端口。"""
@@ -313,6 +338,7 @@ class AngelAvatarPlugin(Star):
         self.event_scheduler.shutdown()
         self._unregister_virtual_platform()
         await self.dispatcher.shutdown()
+        await self._ws_client_mgr.close()
         if self._ws_server is not None:
             await self._ws_server.close()
             self._ws_server = None
@@ -358,7 +384,6 @@ class AngelAvatarPlugin(Star):
             envelope,
             snapshot,
             bot_player_id=player_id,
-            trigger_on_sight_player=bool(self.config.get("trigger_on_sight_player", False)),
         )
         if not parsed.should_trigger or not parsed.prompt_text:
             return

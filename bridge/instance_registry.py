@@ -6,9 +6,20 @@ import json
 import re
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
+
+from .protocol import (
+    CONN_MODE_MOD_TO_BOT,
+    DEFAULT_MOD_WS_PATH,
+    build_mod_ws_url,
+    is_reverse_connection_mode,
+    normalize_connection_mode,
+    normalize_mod_path,
+    redact_url,
+    split_mod_ws_url,
+)
 
 
 SendTextFn = Callable[[str], Awaitable[None]]
@@ -24,11 +35,37 @@ class BotEntry:
     persona_id: str = "default"
     astrbot_ref: str = ""
     enabled: bool = True
+    connection_mode: str = CONN_MODE_MOD_TO_BOT
+    mod_address: str = ""
+    mod_path: str = DEFAULT_MOD_WS_PATH
+    mod_player_id: str = ""
+    mod_ws_url: str = ""
+    server_token: str = field(default="", repr=False)
 
     @property
     def umo(self) -> str:
         """合成事件在 AstrBot 中对应的 unified_msg_origin。"""
         return f"angelavatar:OtherMessage:{self.astrbot_id}"
+
+    def resolved_mod_ws_url(self) -> tuple[str, str | None]:
+        """优先用 (mod_address, mod_path, mod_player_id) 组装完整 URL；兼容旧 mod_ws_url。"""
+        if self.mod_address or self.mod_player_id:
+            return build_mod_ws_url(
+                self.connection_mode,
+                self.mod_address,
+                self.mod_path or DEFAULT_MOD_WS_PATH,
+                self.mod_player_id,
+            )
+        if self.mod_ws_url:
+            addr, prefix, pid = split_mod_ws_url(self.mod_ws_url)
+            if addr and pid:
+                return build_mod_ws_url(self.connection_mode, addr, prefix, pid)
+        return build_mod_ws_url(
+            self.connection_mode,
+            self.mod_address,
+            self.mod_path or DEFAULT_MOD_WS_PATH,
+            self.mod_player_id,
+        )
 
 
 @dataclass
@@ -47,6 +84,8 @@ class WorldSnapshot:
     task_queue_format: str = ""
     runtime_state: dict[str, Any] = field(default_factory=dict)
     recent_done_tasks: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=32))
+    # 跨重连保留的 task_id -> 已发送 ACK 次数（含首次最多 4 次），不依赖 32 条展示缓存
+    task_ack_counts: OrderedDict[str, int] = field(default_factory=OrderedDict)
     extra_states: dict[str, Any] = field(default_factory=dict)
     recent_events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=10))
     last_seq_by_kind: dict[str, int] = field(default_factory=dict)
@@ -77,9 +116,9 @@ class WorldSnapshot:
                 self.extra_states["inventory_meta"] = {
                     k: data[k] for k in ("armor", "off_hand") if k in data
                 }
-        elif kind_l == "surroundings":
+        elif kind_l == "entities":
             entities = data.get("entities") if isinstance(data.get("entities"), list) else []
-            self.nearby_entities = list(entities)
+            self.nearby_entities = [dict(e) if isinstance(e, dict) else e for e in entities]
         elif kind_l == "world_env":
             self.time_weather = dict(data)
         elif kind_l == "capabilities":
@@ -95,29 +134,61 @@ class WorldSnapshot:
             if isinstance(tqf, str):
                 self.task_queue_format = tqf
         elif kind_l == "runtime":
+            # 1.2.0-beta：runtime 为完整可覆盖快照，移除 done 与 active_targets；缺失 cooldowns 时清空
             self.runtime_state = {
+                "player_id": data.get("player_id"),
                 "tick": data.get("tick"),
-                "running": list(data.get("running") or [])
+                "running": [dict(r) for r in data.get("running") if isinstance(r, dict)]
                 if isinstance(data.get("running"), list)
                 else [],
-                "queued": list(data.get("queued") or [])
+                "queued": [dict(q) for q in data.get("queued") if isinstance(q, dict)]
                 if isinstance(data.get("queued"), list)
                 else [],
-                "cooldowns": dict(data.get("cooldowns") or {})
+                "cooldowns": dict(data.get("cooldowns"))
                 if isinstance(data.get("cooldowns"), dict)
                 else {},
             }
-            done_items = data.get("done")
-            if isinstance(done_items, list):
-                recorded_at = time.time()
-                for item in done_items:
-                    if isinstance(item, dict):
-                        entry = dict(item)
-                        entry["_recorded_at"] = recorded_at
-                        self.recent_done_tasks.append(entry)
         else:
             self.extra_states[kind_l or "custom"] = dict(data)
         return True
+
+    def record_task_finished(
+        self,
+        data: dict[str, Any],
+        *,
+        max_acks: int = 4,
+        max_dedup_entries: int = 2048,
+        now_ts: float | None = None,
+    ) -> tuple[bool, bool]:
+        """按 task_id 去重写入 recent_done_tasks，并返回 (is_first_seen, should_send_ack)。
+
+        - 首次见到 task_id：写入展示缓存后记录 ack_count=1，返回 (True, True)。
+        - 重复投递：不重复入库、不刷新 TTL；若已发 ACK < max_acks（默认 4，含首次 + 最多 3 次重发）则补发 ACK。
+        - 写缓存失败直接抛异常，调用方不得发送 ACK。
+        """
+        task_id = str(data.get("task_id") or "").strip()
+        if not task_id:
+            return False, False
+
+        existing_count = self.task_ack_counts.get(task_id)
+        if existing_count is not None:
+            if existing_count < max_acks:
+                self.task_ack_counts[task_id] = existing_count + 1
+                self.task_ack_counts.move_to_end(task_id)
+                return False, True
+            return False, False
+
+        recorded_at = time.time() if now_ts is None else now_ts
+        entry = dict(data)
+        entry["task_id"] = task_id
+        entry["_recorded_at"] = recorded_at
+        self.recent_done_tasks.append(entry)
+        self.updated_at = recorded_at
+
+        self.task_ack_counts[task_id] = 1
+        while len(self.task_ack_counts) > max_dedup_entries:
+            self.task_ack_counts.popitem(last=False)
+        return True, True
 
     def record_event(self, event_name: str, data: dict[str, Any]) -> None:
         self.updated_at = time.time()
@@ -264,23 +335,48 @@ class WorldSnapshot:
                 if not isinstance(ent, dict):
                     continue
                 name = ent.get("name") or ent.get("type") or "unknown"
+                ch = str(ent.get("channel") or "").strip().upper()
                 dist = ent.get("dist")
                 ex, ey, ez = ent.get("x"), ent.get("y"), ent.get("z")
                 suffix = []
+                if ch:
+                    suffix.append(ch)
+                if ch == "FAKE_PLAYER" and ent.get("player_id"):
+                    suffix.append(f"pid:{ent['player_id']}")
                 if isinstance(dist, (int, float)):
                     suffix.append(f"{dist:.1f}m")
                 if all(isinstance(v, (int, float)) for v in (ex, ey, ez)):
                     suffix.append(f"@({ex:.1f},{ey:.1f},{ez:.1f})")
-                mh = str(ent.get("main_hand") or "").strip()
-                oh = str(ent.get("off_hand") or "").strip()
-                if mh.startswith("minecraft:"):
-                    mh = mh[len("minecraft:"):]
-                if oh.startswith("minecraft:"):
-                    oh = oh[len("minecraft:"):]
+                hp, max_hp = ent.get("hp"), ent.get("max_hp")
+                if isinstance(hp, (int, float)) and isinstance(max_hp, (int, float)):
+                    suffix.append(f"HP:{hp:.0f}/{max_hp:.0f}")
+                if isinstance(ent.get("facing_deg"), (int, float)):
+                    suffix.append(f"面朝:{ent['facing_deg']:.0f}°")
+                rs = ent.get("radial_speed")
+                if isinstance(rs, (int, float)) and abs(rs) >= 0.01:
+                    suffix.append(f"径向:{rs:+.2f}")
+                mh = _strip_ns(ent.get("main_hand"))
+                oh = _strip_ns(ent.get("off_hand"))
                 if mh:
                     suffix.append(f"主手:{mh}")
                 if oh:
                     suffix.append(f"副手:{oh}")
+                if ent.get("blocked"):
+                    suffix.append("遮挡")
+                if ent.get("sneaking"):
+                    suffix.append("潜行")
+                if ent.get("angry"):
+                    suffix.append("激怒")
+                if ent.get("charged"):
+                    suffix.append("高压")
+                if ent.get("swelling"):
+                    suffix.append("蓄爆")
+                if ent.get("stared_at"):
+                    suffix.append("被注视")
+                if isinstance(ent.get("fuse_ticks"), int):
+                    suffix.append(f"引信:{ent['fuse_ticks']}t")
+                if ch == "ITEM" and ent.get("item"):
+                    suffix.append(f"{_strip_ns(ent['item'])}x{ent.get('count', 1)}")
                 compact_entities.append(f"{name}({', '.join(suffix)})" if suffix else str(name))
             if compact_entities:
                 lines.append(f"- 附近实体: {', '.join(compact_entities)}")
@@ -309,23 +405,40 @@ class WorldSnapshot:
             running = self.runtime_state.get("running") or []
             queued = self.runtime_state.get("queued") or []
             cooldowns = self.runtime_state.get("cooldowns") or {}
+            # 仅用最新 entities[].uuid 关联 target_uuid，未命中时不沿用旧位置
+            entity_by_uuid = {
+                str(e.get("uuid")): e
+                for e in self.nearby_entities
+                if isinstance(e, dict) and e.get("uuid")
+            }
+
+            def _fmt_task(t: dict[str, Any]) -> str:
+                act = t.get("action", "?")
+                meta: list[str] = []
+                tuuid = str(t.get("target_uuid") or "").strip()
+                if tuuid:
+                    ent = entity_by_uuid.get(tuuid)
+                    if ent is not None:
+                        ename = ent.get("name") or ent.get("type") or tuuid[:8]
+                        edist = ent.get("dist")
+                        meta.append(
+                            f"target={ename}({edist:.1f}m)"
+                            if isinstance(edist, (int, float))
+                            else f"target={ename}"
+                        )
+                    else:
+                        meta.append(f"target_uuid={tuuid[:8]}")
+                return f"{act}({', '.join(meta)})" if meta else str(act)
+
             rt_parts: list[str] = []
             if tick is not None:
                 rt_parts.append(f"tick={tick}")
             if running:
-                run_s = ", ".join(
-                    f"{r.get('action', '?')}(end={r.get('end_time', 0)})"
-                    for r in running[:6]
-                    if isinstance(r, dict)
-                )
+                run_s = ", ".join(_fmt_task(r) for r in running[:6] if isinstance(r, dict))
                 if run_s:
                     rt_parts.append(f"执行中=[{run_s}]")
             if queued:
-                q_s = ", ".join(
-                    f"{q.get('action', '?')}(start={q.get('start_time', 0)})"
-                    for q in queued[:6]
-                    if isinstance(q, dict)
-                )
+                q_s = ", ".join(_fmt_task(q) for q in queued[:6] if isinstance(q, dict))
                 if q_s:
                     rt_parts.append(f"排队中=[{q_s}]")
             if cooldowns:
@@ -347,12 +460,24 @@ class WorldSnapshot:
                 act = item.get("action", "?")
                 status = item.get("status", "?")
                 tick = item.get("tick")
-                reason = item.get("reason")
+                finish_cause = str(item.get("finish_cause") or "").strip()
+                msg_or_reason = str(item.get("reason") or item.get("message") or "").strip()
+                result_obj = item.get("result")
                 entry = f"{act}:{status}"
+                if finish_cause:
+                    entry += f"[{finish_cause}]"
                 if tick is not None:
                     entry += f"@{tick}"
-                if reason:
-                    entry += f"({reason})"
+                details: list[str] = []
+                if msg_or_reason:
+                    details.append(msg_or_reason[:60])
+                if isinstance(result_obj, dict) and result_obj:
+                    res_s = json.dumps(result_obj, ensure_ascii=False, separators=(",", ":"))
+                    if len(res_s) > 80:
+                        res_s = res_s[:77] + "..."
+                    details.append(f"result={res_s}")
+                if details:
+                    entry += f"({'; '.join(details)})"
                 done_strs.append(entry)
             if done_strs:
                 lines.append(f"- 最近完成任务: {', '.join(done_strs)}")
@@ -460,6 +585,30 @@ class InstanceRegistry:
             if "enabled" not in entry:
                 entry["enabled"] = True
                 changed = True
+            conn_mode = normalize_connection_mode(entry.get("connection_mode"))
+            mod_address = str(entry.get("mod_address") or "").strip()
+            mod_path, _ = normalize_mod_path(entry.get("mod_path"), default=DEFAULT_MOD_WS_PATH)
+            mod_player_id = str(entry.get("mod_player_id") or "").strip()
+            mod_ws_url = str(entry.get("mod_ws_url") or "").strip()
+            # 兼容旧配置：若仅填了 mod_ws_url 而三字段为空，自动拆解回填
+            if not mod_address and not mod_player_id and mod_ws_url:
+                s_addr, s_path, s_pid = split_mod_ws_url(mod_ws_url)
+                if s_addr:
+                    mod_address = s_addr
+                    mod_path = s_path
+                    mod_player_id = s_pid
+            server_token = str(entry.get("server_token") or "").strip()
+            for k, v in (
+                ("connection_mode", conn_mode),
+                ("mod_address", mod_address),
+                ("mod_path", mod_path),
+                ("mod_player_id", mod_player_id),
+                ("mod_ws_url", mod_ws_url),
+                ("server_token", server_token),
+            ):
+                if k not in entry or entry.get(k) != v:
+                    entry[k] = v
+                    changed = True
             entry["persona_id"] = persona_id
             entry["display_name"] = display_name
             entry["astrbot_ref"] = astrbot_ref
@@ -490,6 +639,12 @@ class InstanceRegistry:
                         "persona_id": persona_id,
                         "astrbot_ref": ref or f"persona:{persona_id}",
                         "enabled": True,
+                        "connection_mode": CONN_MODE_MOD_TO_BOT,
+                        "mod_address": "",
+                        "mod_path": DEFAULT_MOD_WS_PATH,
+                        "mod_player_id": "",
+                        "mod_ws_url": "",
+                        "server_token": "",
                     }
                 )
                 changed = True
@@ -506,6 +661,12 @@ class InstanceRegistry:
                 persona_id=entry["persona_id"],
                 astrbot_ref=entry["astrbot_ref"],
                 enabled=bool(entry.get("enabled", True)),
+                connection_mode=normalize_connection_mode(entry.get("connection_mode")),
+                mod_address=str(entry.get("mod_address") or "").strip(),
+                mod_path=str(entry.get("mod_path") or DEFAULT_MOD_WS_PATH).strip() or DEFAULT_MOD_WS_PATH,
+                mod_player_id=str(entry.get("mod_player_id") or "").strip(),
+                mod_ws_url=str(entry.get("mod_ws_url") or "").strip(),
+                server_token=str(entry.get("server_token") or "").strip(),
             )
             new_bots[bot.astrbot_id] = bot
             self._snapshots.setdefault(bot.astrbot_id, WorldSnapshot())
@@ -535,6 +696,12 @@ class InstanceRegistry:
                     "persona_id": bot.persona_id,
                     "astrbot_ref": bot.astrbot_ref,
                     "enabled": bot.enabled,
+                    "connection_mode": bot.connection_mode,
+                    "mod_address": bot.mod_address,
+                    "mod_path": bot.mod_path,
+                    "mod_player_id": bot.mod_player_id,
+                    "mod_ws_url": redact_url(bot.resolved_mod_ws_url()[0]) if is_reverse_connection_mode(bot.connection_mode) else "",
+                    "has_server_token": bool(bot.server_token),
                     "online": bot.astrbot_id in self._connections,
                 }
             )
@@ -556,17 +723,19 @@ class InstanceRegistry:
     def list_online_ids(self) -> list[str]:
         return list(self._connections.keys())
 
-    async def register_connection(self, conn: LiveConnection) -> None:
+    async def register_connection(self, conn: LiveConnection) -> bool:
+        """按 astrbot_id 原子占用连接，健康旧连接优先。
+
+        已存在其他连接时只拒绝新连接并返回 False，不重置旧快照 seq、不断开旧连接、不触发旧会话清理。
+        """
         old = self._connections.get(conn.astrbot_id)
+        if old is not None and old is not conn:
+            return False
         self._connections[conn.astrbot_id] = conn
         snapshot = self._snapshots.setdefault(conn.astrbot_id, WorldSnapshot())
-        # 新建连接（如 MC 服务端重启）时重置 seq 水位，避免重启后 seq 从 1 开始被误判为旧包丢弃
+        # 新建连接（旧连接已释放）时重置 seq 水位，避免重启后 seq 从 1 开始被误判为旧包丢弃
         snapshot.last_seq_by_kind.clear()
-        if old is not None and old is not conn:
-            try:
-                await old.close_ws(4000, "replaced by new connection")
-            except Exception:
-                pass
+        return True
 
     def unregister_connection(self, astrbot_id: str, conn: LiveConnection | None = None) -> None:
         current = self._connections.get(astrbot_id)
@@ -577,6 +746,12 @@ class InstanceRegistry:
 
     def get_snapshot(self, astrbot_id: str) -> WorldSnapshot:
         return self._snapshots.setdefault(astrbot_id, WorldSnapshot())
+
+    def record_task_finished(
+        self, astrbot_id: str, data: dict[str, Any]
+    ) -> tuple[bool, bool]:
+        """按假人与 task_id 去重记录任务终态并返回 (is_first_seen, should_send_ack)。"""
+        return self.get_snapshot(astrbot_id).record_task_finished(data)
 
     def should_trigger_pipeline(
         self,

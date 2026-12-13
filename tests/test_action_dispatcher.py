@@ -49,7 +49,7 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
         tasks, jobs = validate_action_payload(
             actions=[
                 {"action": "look_at", "args": {"x": 10, "y": 65, "z": -5}},
-                {"action": "move", "args": {"x": 10, "y": 64, "z": -5, "mode": "walk"}, "start_time": 1200, "end_time": 1300},
+                {"action": "move", "args": {"x": 10, "y": 64, "z": -5, "mode": "walk", "queue": True}},
                 {"action": "say", "args": {"text": "hello"}},
             ],
             schedule=[
@@ -117,15 +117,20 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
                 now_sec=now,
             )
 
-        # end_time < start_time 拒绝
-        with self.assertRaises(ActionValidationError):
-            validate_action_payload(
-                actions=[{"action": "move", "args": {}, "start_time": 200, "end_time": 100}],
-                schedule=None,
-                max_window_sec=60,
-                allowed_actions=allowed,
-                now_sec=now,
-            )
+        # 已移除的 start_time / end_time / timeout_ticks（含 0）一律拒绝
+        for bad_item in (
+            {"action": "move", "args": {}, "start_time": 0},
+            {"action": "move", "args": {}, "end_time": 100},
+            {"action": "move", "args": {"timeout_ticks": 0}},
+        ):
+            with self.assertRaises(ActionValidationError):
+                validate_action_payload(
+                    actions=[bad_item],
+                    schedule=None,
+                    max_window_sec=60,
+                    allowed_actions=allowed,
+                    now_sec=now,
+                )
 
     async def test_dispatch_non_blocking_tasks_queue_and_schedule(self) -> None:
         # 先缓存模组上报的能力集
@@ -168,7 +173,7 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
         res = await self.dispatcher.dispatch(
             astrbot_id="bot_001",
             actions=[
-                {"action": "move", "args": {"x": 10, "y": 64, "z": -5, "mode": "walk"}, "start_time": 1200, "end_time": 1300},
+                {"action": "move", "args": {"x": 10, "y": 64, "z": -5, "mode": "walk"}},
                 {"action": "say", "args": {"text": "我到了！"}},
             ],
             schedule=[{"delay_sec": 0.05, "action": "emote", "args": {"anim": "wave"}}],
@@ -176,14 +181,13 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
             now_sec=time.time(),
         )
         self.assertTrue(res["ok"])
+        self.assertTrue(res["dispatched_only"])
+        self.assertEqual(res["request_id"], sent_envelopes[0]["id"])
         self.assertEqual(res["immediate_actions"], ["move", "say"])
         self.assertEqual(len(sent_envelopes), 1)
         first_tasks = sent_envelopes[0]["payload"]["tasks"]
         self.assertEqual(len(first_tasks), 2)
-        self.assertEqual(first_tasks[0]["action"], "move")
-        self.assertEqual(first_tasks[0]["args"], {"x": 10, "y": 64, "z": -5, "mode": "walk"})
-        self.assertEqual(first_tasks[0]["start_time"], 1200)
-        self.assertEqual(first_tasks[0]["end_time"], 1300)
+        self.assertEqual(first_tasks[0], {"action": "move", "args": {"x": 10, "y": 64, "z": -5, "mode": "walk"}})
         self.assertEqual(first_tasks[1], {"action": "say", "args": {"text": "我到了！"}})
 
         await asyncio.sleep(0.12)
@@ -219,7 +223,7 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
 
         res = await self.dispatcher.query_state(
             astrbot_id="bot_001",
-            target="surroundings",
+            target="entities",
             params={"radius": 12.0},
             timeout_sec=2.0,
         )
@@ -227,17 +231,26 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["data"]["entities"][0]["name"], "Zombie")
         self.assertIn("Zombie(4.2m)", self.registry.get_snapshot("bot_001").format_compact_summary())
 
+        # 超出半径应报错
+        with self.assertRaises(ActionValidationError):
+            await self.dispatcher.query_state(
+                astrbot_id="bot_001",
+                target="entities",
+                params={"radius": 50.0},
+            )
+
+        # 旧名称 surroundings 不再支持
         with self.assertRaises(ActionValidationError):
             await self.dispatcher.query_state(
                 astrbot_id="bot_001",
                 target="surroundings",
-                params={"radius": 50.0},
+                params={"radius": 8.0},
             )
 
     def test_flattened_and_nested_args_equivalence(self) -> None:
         flat_tasks, flat_jobs = validate_action_payload(
             actions=[
-                {"action": "look_dir", "yaw": 90, "pitch": 0, "relative": True, "start_time": 100},
+                {"action": "look_dir", "yaw": 90, "pitch": 0, "relative": True},
                 {"action": "say", "text": "你好！"},
             ],
             schedule=[{"delay_sec": 2.0, "action": "say", "text": "稍后再见"}],
@@ -246,7 +259,7 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
         )
         nested_tasks, nested_jobs = validate_action_payload(
             actions=[
-                {"action": "look_dir", "args": {"yaw": 90, "pitch": 0, "relative": True}, "start_time": 100},
+                {"action": "look_dir", "args": {"yaw": 90, "pitch": 0, "relative": True}},
                 {"action": "say", "args": {"text": "你好！"}},
             ],
             schedule=[{"delay_sec": 2.0, "action": "say", "args": {"text": "稍后再见"}}],

@@ -85,24 +85,6 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertEqual(ctx["secretary_decision"]["topic"], "Minecraft:damage")
         self.assertIn("skeleton", format_temp_world_context(self.snapshot, self.bot))
 
-    def test_sight_player_event_formatting(self) -> None:
-        env = make_envelope(
-            MSG_EVENT,
-            {"event": "sight_player", "data": {"players": ["Alice", "Bob"]}},
-            direction=DIR_C2S,
-        )
-        # 默认不触发 LLM（防玩家频繁进出视野烧 token 及污染记忆），仅静默更新事件缓存
-        parsed_default = parse_incoming_envelope(self.bot, env, self.snapshot)
-        self.assertFalse(parsed_default.should_trigger)
-        self.assertEqual(len(self.snapshot.recent_events), 1)
-
-        parsed_opt_in = parse_incoming_envelope(
-            self.bot, env, self.snapshot, trigger_on_sight_player=True
-        )
-        self.assertTrue(parsed_opt_in.should_trigger)
-        self.assertFalse(parsed_opt_in.is_high_priority)
-        self.assertIn("Alice, Bob", parsed_opt_in.prompt_text)
-
     def test_state_triggered_excludes_raw_telemetry_from_angelmemory_context(self) -> None:
         env = make_envelope(
             MSG_STATE_REPORT,
@@ -170,6 +152,12 @@ class ContextBuilderTests(unittest.TestCase):
             },
             direction=DIR_C2S,
         )
+        # 先写入完整 entities 缓存，验证 damage.nearby 不会覆盖它
+        self.snapshot.apply_state_report(
+            "entities",
+            {"radius": 16.0, "entities": [{"uuid": "u-keep", "channel": "PASSIVE", "name": "Sheep", "dist": 12.0}]},
+            seq=1,
+        )
         parsed = parse_incoming_envelope(self.bot, env, self.snapshot)
         self.assertTrue(parsed.should_trigger)
         self.assertIn("Zombie", parsed.prompt_text)
@@ -179,7 +167,8 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertIn("Zombie(2.1m), Dev(4.5m)", parsed.prompt_text)
         self.assertEqual(self.snapshot.vitals.get("hp"), 14.0)
         self.assertEqual(self.snapshot.vitals.get("armor"), 6)
-        self.assertEqual(len(self.snapshot.nearby_entities), 2)
+        self.assertEqual(len(self.snapshot.nearby_entities), 1)
+        self.assertEqual(self.snapshot.nearby_entities[0]["uuid"], "u-keep")
 
     def test_stale_recent_events_filtered_out(self) -> None:
         self.snapshot.recent_events.clear()
@@ -198,51 +187,40 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertNotIn("OldZombie", text)
         self.assertIn("hello now", text)
 
-    def test_sight_player_and_surroundings_hands_and_emote_guidance(self) -> None:
-        env = make_envelope(
-            MSG_EVENT,
-            {
-                "event": "sight_player",
-                "data": {
-                    "players": ["Steve", "Alex"],
-                    "player_hands": {
-                        "Steve": {
-                            "main_hand": "minecraft:diamond_sword",
-                            "off_hand": "minecraft:shield",
-                        }
-                    },
-                },
-            },
-            direction=DIR_C2S,
-        )
-        parsed = parse_incoming_envelope(
-            self.bot, env, self.snapshot, trigger_on_sight_player=True
-        )
-        self.assertTrue(parsed.should_trigger)
-        self.assertIn("Steve(主手:diamond_sword, 副手:shield)", parsed.prompt_text)
-        self.assertIn("Alex", parsed.prompt_text)
-
+    def test_entities_hands_and_emote_guidance(self) -> None:
         self.snapshot.apply_state_report(
-            "surroundings",
+            "entities",
             {
+                "radius": 16.0,
                 "entities": [
                     {
+                        "uuid": "00000000-0000-0000-0000-000000000001",
+                        "channel": "PLAYER",
                         "name": "Steve",
-                        "type": "minecraft:player",
+                        "type": "player",
                         "dist": 3.5,
-                        "main_hand": "minecraft:poppy",
+                        "facing_deg": 0.0,
+                        "radial_speed": -0.125,
+                        "main_hand": "poppy",
+                        "sneaking": True,
                     }
-                ]
+                ],
             },
             seq=2,
         )
         summary = self.snapshot.format_compact_summary()
-        self.assertIn("Steve(3.5m, 主手:poppy)", summary)
+        self.assertIn("Steve(PLAYER, 3.5m, 面朝:0°, 径向:-0.12, 主手:poppy, 潜行)", summary)
 
         sys_prompt = format_avatar_system_instruction(self.bot, 60)
         self.assertIn("emote", sys_prompt)
         self.assertIn("同时执行", sys_prompt)
         self.assertIn("循环轮询", sys_prompt)
+        self.assertIn("facing_deg", sys_prompt)
+        self.assertIn("radial_speed", sys_prompt)
+        self.assertIn("FAKE_PLAYER", sys_prompt)
+        self.assertIn("rejected", sys_prompt)
+        self.assertNotIn("surroundings", sys_prompt)
+        self.assertNotIn("可选 `start_time`", sys_prompt)
 
     def test_exclude_latest_event_in_temp_world_context(self) -> None:
         self.snapshot.record_event("chat", {"sender": "Dev", "text": "旧消息"})
@@ -290,12 +268,15 @@ class ContextBuilderTests(unittest.TestCase):
             {
                 "event": "task_finished",
                 "data": {
-                    "action": "follow",
+                    "action": "craft",
                     "task_id": "550e8400-e29b-41d4-a716-446655440001",
-                    "status": "timeout",
+                    "request_id": "req-abc",
+                    "task_index": 0,
+                    "status": "failed",
                     "tick": 12400,
-                    "target": "Alex",
-                    "reason": "external end_time reached",
+                    "reason": "材料不足",
+                    "result": {"crafted_count": 0, "missing": {"oak_planks": 2}},
+                    "notify": True,
                 },
             },
             direction=DIR_C2S,
@@ -304,10 +285,28 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertIsNotNone(parsed_fb)
         self.assertTrue(parsed_fb.should_trigger)
         self.assertIn("[MC事件:任务结束]", parsed_fb.prompt_text)
-        self.assertIn("follow", parsed_fb.prompt_text)
-        self.assertIn("Alex", parsed_fb.prompt_text)
-        self.assertIn("timeout", parsed_fb.prompt_text)
-        self.assertIn("external end_time reached", parsed_fb.prompt_text)
+        self.assertIn("craft", parsed_fb.prompt_text)
+        self.assertIn("req=req-abc#0", parsed_fb.prompt_text)
+        self.assertIn("材料不足", parsed_fb.prompt_text)
+        self.assertIn("oak_planks", parsed_fb.prompt_text)
+
+        # rejected 默认静默（notify=false）
+        env_rejected = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "task_finished",
+                "data": {
+                    "action": "move",
+                    "task_id": "550e8400-e29b-41d4-a716-446655440002",
+                    "status": "rejected",
+                    "reason": "cooldown",
+                    "notify": False,
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed_rej = parse_incoming_envelope(self.bot, env_rejected, self.snapshot)
+        self.assertFalse(parsed_rej.should_trigger)
 
 
 if __name__ == "__main__":

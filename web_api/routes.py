@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import math
 import os
 import sqlite3
 from pathlib import Path
@@ -11,7 +13,17 @@ from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 
 from ..bridge.instance_registry import generate_default_astrbot_id, validate_mc_id
-from ..bridge.protocol import generate_ws_token, validate_port
+from ..bridge.protocol import (
+    CONN_MODE_MOD_TO_BOT,
+    DEFAULT_MOD_WS_PATH,
+    build_mod_ws_url,
+    generate_ws_token,
+    is_reverse_connection_mode,
+    normalize_connection_mode,
+    normalize_mod_path,
+    normalize_ws_path,
+    validate_port,
+)
 from ..core.event_factory import discover_available_astrbot_bots
 
 if TYPE_CHECKING:
@@ -29,12 +41,49 @@ def _err(message: str, status_code: int = 400):
 
 
 def _clean_str_list(raw: Any) -> list[str]:
+    items: list[str] = []
     if isinstance(raw, str):
-        parts = [line.strip() for line in raw.replace(",", "\n").splitlines()]
-        return [p for p in parts if p]
-    if isinstance(raw, list):
-        return [str(item).strip() for item in raw if str(item).strip()]
-    return []
+        items = [line.strip() for line in raw.replace(",", "\n").splitlines() if line.strip()]
+    elif isinstance(raw, list):
+        for entry in raw:
+            for part in str(entry).replace(",", "\n").splitlines():
+                p = part.strip()
+                if p:
+                    items.append(p)
+    # 去重保序
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for p in items:
+        if p not in seen:
+            seen.add(p)
+            deduped.append(p)
+    return deduped
+
+
+def _safe_int(val: Any, default: int) -> int:
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(val: Any, default: float) -> float:
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _format_ws_url(host: str, port: int, path: str) -> str:
+    h = host.strip() or "0.0.0.0"
+    if ":" in h and not (h.startswith("[") and h.endswith("]")):
+        h = f"[{h}]"
+    return f"ws://{h}:{port}{path}"
 
 
 async def _read_json_body() -> Any:
@@ -174,7 +223,9 @@ class AvatarPanelAPI:
         self.context = context
         self.plugin = plugin
 
-    async def _build_state_payload(self) -> dict[str, Any]:
+    async def _build_state_payload(self, *, refresh_registry: bool = False) -> dict[str, Any]:
+        if refresh_registry:
+            await self.plugin._refresh_registry_from_astrbot()
         discovered = await discover_available_astrbot_bots(self.context)
         personas = sorted({item["persona_id"] for item in discovered if item.get("persona_id")})
         if "default" not in personas:
@@ -182,15 +233,26 @@ class AvatarPanelAPI:
 
         cfg = self.plugin.config
         ws_server = getattr(self.plugin, "_ws_server", None)
+        ws_client_mgr = getattr(self.plugin, "_ws_client_mgr", None)
         ws_host = str(cfg.get("ws_host") or "0.0.0.0")
         ws_port, _ = validate_port(cfg.get("ws_port", 6199))
+        ws_path, _ = normalize_ws_path(cfg.get("ws_path", "/"))
         actual_port = ws_server.actual_port if ws_server is not None else ws_port
+        actual_path = ws_server.path if ws_server is not None else ws_path
 
         online_ids = set(self.plugin.registry.list_online_ids())
         bots_view: list[dict[str, Any]] = []
         for bot in self.plugin.registry.list_bots():
             conn = self.plugin.registry.get_connection(bot.astrbot_id)
             snap = self.plugin.registry.get_snapshot(bot.astrbot_id)
+            link_status = (
+                ws_client_mgr.get_status(bot.astrbot_id)
+                if ws_client_mgr is not None and is_reverse_connection_mode(bot.connection_mode)
+                else {"state": "idle", "error": "", "active": False}
+            )
+            assembled_url = ""
+            if is_reverse_connection_mode(bot.connection_mode):
+                assembled_url, _ = bot.resolved_mod_ws_url()
             bots_view.append(
                 {
                     "astrbot_id": bot.astrbot_id,
@@ -198,6 +260,16 @@ class AvatarPanelAPI:
                     "persona_id": bot.persona_id,
                     "astrbot_ref": bot.astrbot_ref,
                     "enabled": bot.enabled,
+                    "connection_mode": bot.connection_mode,
+                    "mod_address": bot.mod_address,
+                    "mod_path": bot.mod_path or DEFAULT_MOD_WS_PATH,
+                    "mod_player_id": bot.mod_player_id,
+                    "mod_ws_url": assembled_url,
+                    "server_token": bot.server_token,
+                    "has_server_token": bool(bot.server_token),
+                    "client_status": link_status["state"],
+                    "client_error": link_status["error"],
+                    "client_active": bool(link_status.get("active", False)),
                     "online": bot.astrbot_id in online_ids,
                     "umo": bot.umo,
                     "player_id": str((conn.metadata if conn else {}).get("player_id") or ""),
@@ -207,29 +279,33 @@ class AvatarPanelAPI:
 
         cp = cfg.get("cross_platform") if isinstance(cfg.get("cross_platform"), dict) else {}
         tc = cfg.get("token_consumption") if isinstance(cfg.get("token_consumption"), dict) else {}
+        token_stats = await asyncio.to_thread(_query_token_stats)
         return {
             "ws": {
                 "running": ws_server is not None,
                 "host": ws_host,
                 "port": actual_port,
-                "url": f"ws://{ws_host}:{actual_port}/",
+                "path": actual_path,
+                "url": _format_ws_url(ws_host, actual_port, actual_path),
             },
             "config": {
                 "ws_host": ws_host,
                 "ws_port": ws_port,
+                "ws_path": ws_path,
                 "ws_token": str(cfg.get("ws_token") or ""),
-                "action_time_window_sec": int(cfg.get("action_time_window_sec") or 60),
-                "event_rate_limit_sec": float(cfg.get("event_rate_limit_sec", 1.5)),
-                "damage_cooldown_sec": float(cfg.get("damage_cooldown_sec", 2.5)),
-                "trigger_on_sight_player": bool(cfg.get("trigger_on_sight_player", False)),
+                "action_time_window_sec": _safe_int(cfg.get("action_time_window_sec"), 60),
+                "event_rate_limit_sec": _safe_float(cfg.get("event_rate_limit_sec"), 1.5),
+                "damage_cooldown_sec": _safe_float(cfg.get("damage_cooldown_sec"), 2.5),
                 "bypass_angelheart": bool(cfg.get("bypass_angelheart", True)),
                 "forward_llm_reply_as_say": bool(cfg.get("forward_llm_reply_as_say", False)),
                 "auto_discover_bots": bool(cfg.get("auto_discover_bots", True)),
                 "token_consumption": {
-                    "surroundings_max_entities": int(tc.get("surroundings_max_entities", 16) or 16),
+                    "surroundings_max_entities": max(
+                        1, min(64, _safe_int(tc.get("surroundings_max_entities"), 16))
+                    ),
                 },
                 "cross_platform": {
-                    "enable_im_query": bool(cp.get("enable_im_query", True)),
+                    "enable_im_query": bool(cp.get("enable_im_query", False)),
                     "im_query_whitelist": _clean_str_list(cp.get("im_query_whitelist")),
                     "enable_im_remote_action": bool(cp.get("enable_im_remote_action", False)),
                     "im_remote_action_whitelist": _clean_str_list(cp.get("im_remote_action_whitelist")),
@@ -238,19 +314,20 @@ class AvatarPanelAPI:
             "bots": bots_view,
             "personas": personas,
             "discovered_sources": discovered,
-            "token_stats": _query_token_stats(),
+            "token_stats": token_stats,
         }
 
     async def get_state(self):
         try:
-            return _ok(await self._build_state_payload())
+            # 每次进入独立配置页都扫描 AstrBot 人格，自动为新增人格追加默认假人条目
+            return _ok(await self._build_state_payload(refresh_registry=True))
         except Exception as exc:
             logger.error(f"[angel_avatar] WebUI 读取状态失败: {exc}", exc_info=True)
             return _err(f"读取配置状态失败: {exc}", status_code=500)
 
     async def get_token_stats(self):
         try:
-            return _ok(_query_token_stats())
+            return _ok(await asyncio.to_thread(_query_token_stats))
         except Exception as exc:
             logger.error(f"[angel_avatar] WebUI 读取 Token 统计失败: {exc}", exc_info=True)
             return _err(f"读取 Token 统计失败: {exc}", status_code=500)
@@ -275,6 +352,46 @@ class AvatarPanelAPI:
         except Exception as exc:
             return _err(f"生成 ID 失败: {exc}", status_code=500)
 
+    async def connect_bot(self):
+        try:
+            body = await _read_json_body()
+            body = body if isinstance(body, dict) else {}
+            aid = str(body.get("astrbot_id") or "").strip()
+            if not aid:
+                return _err("缺少 astrbot_id")
+            bot = self.plugin.registry.get_bot(aid)
+            if bot is None:
+                return _err(f"未找到假人 '{aid}'，请先保存配置")
+            ws_client_mgr = getattr(self.plugin, "_ws_client_mgr", None)
+            if ws_client_mgr is None:
+                return _err("反向 WebSocket 客户端管理器未初始化", status_code=500)
+            ok, msg = await ws_client_mgr.connect_bot(bot)
+            if not ok:
+                return _err(msg)
+            return _ok(await self._build_state_payload(refresh_registry=False), message=msg)
+        except Exception as exc:
+            logger.error(f"[angel_avatar] 手动上线假人失败: {exc}", exc_info=True)
+            return _err(f"上线失败: {exc}", status_code=500)
+
+    async def disconnect_bot(self):
+        try:
+            body = await _read_json_body()
+            body = body if isinstance(body, dict) else {}
+            aid = str(body.get("astrbot_id") or "").strip()
+            if not aid:
+                return _err("缺少 astrbot_id")
+            ws_client_mgr = getattr(self.plugin, "_ws_client_mgr", None)
+            if ws_client_mgr is None:
+                return _err("反向 WebSocket 客户端管理器未初始化", status_code=500)
+            await ws_client_mgr.disconnect_bot(aid)
+            return _ok(
+                await self._build_state_payload(refresh_registry=False),
+                message=f"已下线假人 '{aid}'",
+            )
+        except Exception as exc:
+            logger.error(f"[angel_avatar] 手动下线假人失败: {exc}", exc_info=True)
+            return _err(f"下线失败: {exc}", status_code=500)
+
     async def save_config(self):
         try:
             body = await _read_json_body()
@@ -293,20 +410,35 @@ class AvatarPanelAPI:
                 return _err(f"端口无效：{port_err}")
 
             ws_host = str(cfg_in.get("ws_host") or "0.0.0.0").strip() or "0.0.0.0"
+            ws_path, path_err = normalize_ws_path(cfg_in.get("ws_path", "/"))
+            if path_err is not None:
+                return _err(f"WS 路径无效：{path_err}")
             ws_token = str(cfg_in.get("ws_token") or "").strip()
             if not ws_token:
                 ws_token = generate_ws_token()
 
             try:
-                action_window = int(cfg_in.get("action_time_window_sec", 60))
+                raw_aw = cfg_in.get("action_time_window_sec", 60)
+                if isinstance(raw_aw, bool):
+                    raise ValueError("bool")
+                aw_f = float(raw_aw)
+                if not math.isfinite(aw_f) or not aw_f.is_integer():
+                    return _err("动作时间窗口上限必须为整数")
+                action_window = int(aw_f)
                 if action_window < 1 or action_window > 3600:
                     return _err("动作时间窗口上限必须在 1~3600 秒之间")
             except (TypeError, ValueError):
                 return _err("动作时间窗口上限必须为整数")
 
             try:
-                event_rate = float(cfg_in.get("event_rate_limit_sec", 1.5))
-                damage_cd = float(cfg_in.get("damage_cooldown_sec", 2.5))
+                raw_er = cfg_in.get("event_rate_limit_sec", 1.5)
+                raw_dc = cfg_in.get("damage_cooldown_sec", 2.5)
+                if isinstance(raw_er, bool) or isinstance(raw_dc, bool):
+                    raise ValueError("bool")
+                event_rate = float(raw_er)
+                damage_cd = float(raw_dc)
+                if not (math.isfinite(event_rate) and math.isfinite(damage_cd)):
+                    return _err("冷却间隔必须为有效数字")
                 if event_rate < 0 or damage_cd < 0:
                     return _err("冷却间隔不能为负数")
             except (TypeError, ValueError):
@@ -315,7 +447,13 @@ class AvatarPanelAPI:
             tc_in = cfg_in.get("token_consumption")
             tc_in = tc_in if isinstance(tc_in, dict) else {}
             try:
-                max_entities = int(tc_in.get("surroundings_max_entities", 16))
+                raw_me = tc_in.get("surroundings_max_entities", 16)
+                if isinstance(raw_me, bool):
+                    raise ValueError("bool")
+                me_f = float(raw_me)
+                if not math.isfinite(me_f) or not me_f.is_integer():
+                    return _err("状态查询实体上限必须为 1~64 的整数")
+                max_entities = int(me_f)
             except (TypeError, ValueError):
                 return _err("状态查询实体上限必须为 1~64 的整数")
             if not (1 <= max_entities <= 64):
@@ -324,9 +462,10 @@ class AvatarPanelAPI:
             cp_in = cfg_in.get("cross_platform")
             cp_in = cp_in if isinstance(cp_in, dict) else {}
 
-            # 2. 校验并规整假人列表（保证全局唯一 ID 不重复）
+            # 2. 校验并规整假人列表（保证全局唯一 ID 不重复，且同步校验反向连接配置）
             normalized_bots: list[dict[str, Any]] = []
             seen_ids: set[str] = set()
+            reverse_warnings: list[str] = []
             if isinstance(bots_in, list):
                 for idx, item in enumerate(bots_in):
                     if not isinstance(item, dict):
@@ -336,39 +475,96 @@ class AvatarPanelAPI:
                     aid = str(item.get("astrbot_id") or "").strip()
                     if not aid:
                         aid = generate_default_astrbot_id(persona_id)
+                        while aid in seen_ids:
+                            aid = generate_default_astrbot_id(persona_id)
                     aid_ok, aid_err = validate_mc_id(aid)
                     if not aid_ok:
                         return _err(f"第 {idx + 1} 行假人 ID '{aid}' 不符合 MC 玩家 ID 规范：{aid_err}")
                     if aid in seen_ids:
                         return _err(f"第 {idx + 1} 行假人 ID '{aid}' 重复，服务器与插件全局唯一 ID 不能重复")
                     seen_ids.add(aid)
+
+                    raw_ref = str(item.get("astrbot_ref") or "").strip()
+                    if not raw_ref or raw_ref.startswith("persona:"):
+                        astrbot_ref = f"persona:{persona_id}"
+                    else:
+                        astrbot_ref = raw_ref
+
+                    conn_mode = normalize_connection_mode(
+                        item.get("connection_mode", CONN_MODE_MOD_TO_BOT)
+                    )
+                    mod_address = str(item.get("mod_address") or "").strip()
+                    mod_path, mp_err = normalize_mod_path(
+                        item.get("mod_path"), default=DEFAULT_MOD_WS_PATH
+                    )
+                    if mp_err:
+                        return _err(f"第 {idx + 1} 行假人 '{aid}' 路径前缀无效：{mp_err}")
+                    mod_player_id = str(item.get("mod_player_id") or "").strip()
+                    server_token = str(item.get("server_token") or "").strip()
+                    enabled = bool(item.get("enabled", True))
+                    assembled_url = ""
+
+                    if is_reverse_connection_mode(conn_mode):
+                        if mod_address and mod_player_id:
+                            assembled_url, url_err = build_mod_ws_url(
+                                conn_mode, mod_address, mod_path, mod_player_id
+                            )
+                            if url_err:
+                                return _err(f"第 {idx + 1} 行假人 '{aid}' 反向地址无效：{url_err}")
+                        elif mod_address or mod_player_id:
+                            # 仅填了一半时仍校验已填部分是否含非法字符，并提醒补全
+                            if mod_address:
+                                _, addr_err = build_mod_ws_url(
+                                    conn_mode, mod_address, mod_path, "check"
+                                )
+                                if addr_err:
+                                    return _err(f"第 {idx + 1} 行假人 '{aid}' 服务地址无效：{addr_err}")
+                            if enabled:
+                                reverse_warnings.append(
+                                    f"假人 {aid} 尚未同时填写服务地址与目标 player_id（暂不可上线）"
+                                )
+                        elif enabled:
+                            reverse_warnings.append(f"假人 {aid} 未填写反向连接地址与 player_id")
+                        if enabled and not server_token:
+                            reverse_warnings.append(f"假人 {aid} 缺少 Server Token（暂不可上线）")
+
                     normalized_bots.append(
                         {
                             "__template_key": "bot",
                             "astrbot_id": aid,
                             "display_name": display_name,
                             "persona_id": persona_id,
-                            "astrbot_ref": str(item.get("astrbot_ref") or f"persona:{persona_id}").strip(),
-                            "enabled": bool(item.get("enabled", True)),
+                            "astrbot_ref": astrbot_ref,
+                            "enabled": enabled,
+                            "connection_mode": conn_mode,
+                            "mod_address": mod_address,
+                            "mod_path": mod_path,
+                            "mod_player_id": mod_player_id,
+                            "mod_ws_url": assembled_url,
+                            "server_token": server_token,
                         }
                     )
 
             cfg = self.plugin.config
             cfg["ws_host"] = ws_host
             cfg["ws_port"] = port_val
+            cfg["ws_path"] = ws_path
             cfg["ws_token"] = ws_token
             cfg["action_time_window_sec"] = action_window
             cfg["event_rate_limit_sec"] = event_rate
             cfg["damage_cooldown_sec"] = damage_cd
-            cfg["trigger_on_sight_player"] = bool(cfg_in.get("trigger_on_sight_player", False))
             cfg["bypass_angelheart"] = bool(cfg_in.get("bypass_angelheart", True))
             cfg["forward_llm_reply_as_say"] = bool(cfg_in.get("forward_llm_reply_as_say", False))
             cfg["auto_discover_bots"] = bool(cfg_in.get("auto_discover_bots", True))
+            existing_tc = cfg.get("token_consumption") if isinstance(cfg.get("token_consumption"), dict) else {}
             cfg["token_consumption"] = {
+                **existing_tc,
                 "surroundings_max_entities": max_entities,
             }
+            existing_cp = cfg.get("cross_platform") if isinstance(cfg.get("cross_platform"), dict) else {}
             cfg["cross_platform"] = {
-                "enable_im_query": bool(cp_in.get("enable_im_query", True)),
+                **existing_cp,
+                "enable_im_query": bool(cp_in.get("enable_im_query", False)),
                 "im_query_whitelist": _clean_str_list(cp_in.get("im_query_whitelist")),
                 "enable_im_remote_action": bool(cp_in.get("enable_im_remote_action", False)),
                 "im_remote_action_whitelist": _clean_str_list(cp_in.get("im_remote_action_whitelist")),
@@ -378,7 +574,10 @@ class AvatarPanelAPI:
 
             self.plugin._save_config_if_supported()
             await self.plugin._on_config_saved_async()
-            return _ok(await self._build_state_payload(), message="配置已保存并热生效")
+            msg = "配置已保存并热生效"
+            if reverse_warnings:
+                msg += "（提醒：" + "；".join(reverse_warnings) + "）"
+            return _ok(await self._build_state_payload(refresh_registry=False), message=msg)
         except Exception as exc:
             logger.error(f"[angel_avatar] WebUI 保存配置失败: {exc}", exc_info=True)
             return _err(f"保存配置失败: {exc}", status_code=500)
@@ -393,6 +592,8 @@ def register_all_routes(context: Context, plugin: Any) -> None:
         (f"/{PLUGIN_NAME}/save", api.save_config, ["POST"], "保存天使化身配置并热生效"),
         (f"/{PLUGIN_NAME}/regenerate_token", api.regenerate_token, ["POST"], "重新随机生成鉴权 Token"),
         (f"/{PLUGIN_NAME}/generate_bot_id", api.generate_bot_id, ["POST"], "随机生成假人全局唯一 ID"),
+        (f"/{PLUGIN_NAME}/connect_bot", api.connect_bot, ["POST"], "手动上线反向模式假人"),
+        (f"/{PLUGIN_NAME}/disconnect_bot", api.disconnect_bot, ["POST"], "手动下线反向模式假人"),
     ]
     for path, handler, methods, description in routes:
         context.register_web_api(path, handler, methods, description)

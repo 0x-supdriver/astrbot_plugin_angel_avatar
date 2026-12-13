@@ -3,20 +3,26 @@
     "description": "WS 监听地址",
     "type": "string",
     "default": "0.0.0.0",
-    "hint": "WebSocket 服务端监听地址；仅本机使用可改为 127.0.0.1，跨容器或跨主机保持 0.0.0.0。"
+    "hint": "WebSocket 明文服务端监听地址（不内置 TLS，公网 WSS 请通过外部反代终止 TLS）。裸机同机反代可设为 127.0.0.1；Docker 部署保持 0.0.0.0 并在 compose/run 中绑定 127.0.0.1:6199:6199，切勿直接将明文端口暴露公网。"
   },
   "ws_port": {
     "description": "WS 端口",
     "type": "int",
     "default": 6199,
-    "hint": "有效范围 1024~65535，默认 6199（根路径 /），需与模组配置 astrbot_url 端口保持一致。"
+    "hint": "有效范围 1024~65535，默认 6199，需与模组配置或外部反代上游端口保持一致。"
+  },
+  "ws_path": {
+    "description": "WS 监听路径（可选）",
+    "type": "string",
+    "default": "/",
+    "hint": "默认根路径 /；如在外部反代下挂载子路径（例如 /angelavatar），可在此填写对应路径。"
   },
   "ws_token": {
-    "description": "鉴权 Token",
+    "description": "插件实例全局鉴权 Token",
     "type": "string",
     "default": "",
     "secret": true,
-    "hint": "首次启动由插件自动随机生成并保存，支持手动修改；也可在左侧「天使化身」独立配置页一键复制或重新随机更换。"
+    "hint": "代表当前 AstrBot 插件实例的唯一凭证，用于 MOD_TO_BOT 正向接入鉴权。首次启动自动生成，可在左侧「天使化身」独立配置页复制或重新随机生成。"
   },
   "action_time_window_sec": {
     "description": "动作定时任务时间窗口上限（秒）",
@@ -35,12 +41,6 @@
     "type": "float",
     "default": 2.5,
     "hint": "防止假人踩火/岩浆/仙人掌持续掉血时每 0.5s 高频刷爆 LLM，默认 2.5 秒。"
-  },
-  "trigger_on_sight_player": {
-    "description": "视野玩家变化时主动触发思考",
-    "type": "bool",
-    "default": false,
-    "hint": "默认关闭（仅静默更新快照，避免玩家频繁进出视野烧 token 及污染记忆）；开启后受普通事件冷却控制。"
   },
   "enable_autonomous_idle": {
     "description": "空闲时自主找事做（实验性）",
@@ -195,6 +195,42 @@
             "type": "bool",
             "default": true,
             "hint": "关闭后将拒绝该 astrbot_id 的模组连接与指令下发。"
+          },
+          "connection_mode": {
+            "description": "连接模式",
+            "type": "string",
+            "default": "MOD_TO_BOT",
+            "options": [
+              "MOD_TO_BOT",
+              "BOT_TO_MOD_WS",
+              "BOT_TO_MOD_WSS"
+            ],
+            "hint": "MOD_TO_BOT：模组主动连本插件（使用全局 ws_token，公网经反代提供 wss）；BOT_TO_MOD_WS / BOT_TO_MOD_WSS：插件主动连模组（需填下方对端地址与独立 Server Token）。"
+          },
+          "mod_address": {
+            "description": "对端 MC 服务地址（反向模式必填）",
+            "type": "string",
+            "default": "",
+            "hint": "仅填写主机与端口或域名（如 127.0.0.1:6200 或 mc.example.org），协议头按连接模式自动拼接 ws:// 或 wss://；禁止使用 0.0.0.0。"
+          },
+          "mod_path": {
+            "description": "对端路径前缀（反向模式可选）",
+            "type": "string",
+            "default": "/avatar",
+            "hint": "默认 /avatar（后台自动拼接为 <协议>://<服务地址><路径前缀>/<player_id>）；如经反代挂在子路径下可改为如 /mc/avatar。"
+          },
+          "mod_player_id": {
+            "description": "目标假人 player_id（反向模式必填）",
+            "type": "string",
+            "default": "",
+            "hint": "对应模组侧路由 /avatar/{player_id} 中该服唯一的假人 player_id（如 alice）。"
+          },
+          "server_token": {
+            "description": "目标 MC 服务器 Server Token（反向模式必填）",
+            "type": "string",
+            "default": "",
+            "secret": true,
+            "hint": "填入目标 MC 服务器签发的全局 server_token（不同 MC 服各自独立），通过 HTTP Authorization: Bearer 头发送；缺失时不建联且绝不回退到全局 ws_token。"
           }
         }
       }

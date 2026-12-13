@@ -34,7 +34,7 @@ def _query_avatar_state_schema() -> dict[str, Any]:
                     "hotbar",
                     "inventory",
                     "world_env",
-                    "surroundings",
+                    "entities",
                 ],
                 "description": "要查询的状态目标类型（summary 返回本地缓存综合摘要，其余向模组实时查询）",
             },
@@ -46,7 +46,7 @@ def _query_avatar_state_schema() -> dict[str, Any]:
                 "type": "number",
                 "minimum": 1.0,
                 "maximum": 24.0,
-                "description": "仅当 target 为 surroundings 时有效，查询半径（1.0~24.0，默认 8.0）",
+                "description": "仅当 target 为 entities 时有效，查询半径（1.0~24.0，默认 16.0）",
             },
         },
         "required": ["target"],
@@ -65,12 +65,12 @@ class QueryAvatarStateTool(FunctionTool[AstrAgentContext]):
     name: str = "query_avatar_state"
     description: str = (
         "查询 Minecraft 假人的实时状态或本地缓存摘要。"
-        "支持 target: summary / pose / vitals / runtime / hands / hotbar / inventory / world_env / surroundings。"
+        "支持 target: summary / pose / vitals / runtime / hands / hotbar / inventory / world_env / entities。"
     )
     parameters: dict[str, Any] = field(default_factory=_query_avatar_state_schema)
 
     def _resolve_max_entities(self) -> int:
-        """surroundings 返回给 LLM 的实体条数上限；配置缺失或非法时保持默认 16。"""
+        """entities 返回给 LLM 的实体条数上限；配置缺失或非法时保持默认 16。"""
         if self.max_entities_getter is None:
             return DEFAULT_MAX_ENTITIES
         try:

@@ -33,16 +33,22 @@ def compact_query_result(
     data = cleaned.get("data")
     if isinstance(data, dict):
         data = dict(data)
-        if target == "surroundings" and isinstance(data.get("entities"), list):
+        if target == "entities" and isinstance(data.get("entities"), list):
             ents = data["entities"]
             total = len(ents)
             compact_ents = []
             for ent in ents[:max_entities]:
                 if isinstance(ent, dict):
                     e = dict(ent)
-                    for key in ("type", "main_hand", "off_hand"):
+                    for key in ("type", "main_hand", "off_hand", "item"):
                         if key in e:
                             e[key] = strip_mc_ns(e[key])
+                    if isinstance(e.get("equipment"), dict):
+                        e["equipment"] = {
+                            slot: strip_mc_ns(val) for slot, val in e["equipment"].items()
+                        }
+                    if isinstance(e.get("effects"), list):
+                        e["effects"] = [strip_mc_ns(eff) for eff in e["effects"]]
                     compact_ents.append(e)
                 else:
                     compact_ents.append(ent)

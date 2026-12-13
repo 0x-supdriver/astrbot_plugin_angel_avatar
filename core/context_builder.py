@@ -53,7 +53,6 @@ def parse_incoming_envelope(
     snapshot: WorldSnapshot,
     *,
     bot_player_id: str = "",
-    trigger_on_sight_player: bool = False,
 ) -> ParsedGameInput:
     """解析 mod 上报的 event / state_report 并更新快照。"""
     payload = envelope.payload
@@ -130,8 +129,12 @@ def parse_incoming_envelope(
 
         summary = _format_non_chat_event(event_name, data_dict)
         should_trigger = True
-        if event_name == "sight_player" and not trigger_on_sight_player:
-            should_trigger = False
+        if event_name == "task_finished":
+            if "notify" in data_dict:
+                should_trigger = bool(data_dict.get("notify"))
+            else:
+                st = str(data_dict.get("status") or "").strip().lower()
+                should_trigger = st == "failed" or bool(data_dict.get("text"))
         return ParsedGameInput(
             prompt_text=summary,
             sender_id=sender_id,
@@ -152,7 +155,11 @@ def parse_incoming_envelope(
 
 
 def _merge_inline_damage_snapshot(snapshot: WorldSnapshot, data: dict[str, Any]) -> None:
-    """将模组 damage 事件内联的血量/饱食/护甲与 8 格内实体同步回本地快照。"""
+    """将模组 damage 事件内联的血量/饱食/护甲同步回本地快照。
+
+    1.2.0-beta：damage.nearby 仅用于当次受击上下文（8 格内至多 5 条），
+    禁止写回 snapshot.nearby_entities，避免覆盖完整的 entities 缓存。
+    """
     hp = data.get("health_after", data.get("health"))
     if isinstance(hp, (int, float)):
         snapshot.vitals["hp"] = hp
@@ -162,9 +169,6 @@ def _merge_inline_damage_snapshot(snapshot: WorldSnapshot, data: dict[str, Any])
         snapshot.vitals["food"] = data["food"]
     if isinstance(data.get("armor"), (int, float)):
         snapshot.vitals["armor"] = data["armor"]
-    nearby = data.get("nearby")
-    if isinstance(nearby, list):
-        snapshot.nearby_entities = [dict(e) for e in nearby if isinstance(e, dict)]
 
 
 def _compact_item_id(item_id: Any) -> str:
@@ -231,22 +235,6 @@ def _format_non_chat_event(event_name: str, data: dict[str, Any]) -> str:
     if event_name == "dimension_change":
         dim = data.get("to") or data.get("dimension") or ""
         return f"[MC事件:切换维度] 当前进入 {dim}".strip()
-    if event_name == "sight_player":
-        players = data.get("players")
-        player_hands = data.get("player_hands") if isinstance(data.get("player_hands"), dict) else {}
-        if isinstance(players, list) and players:
-            formatted: list[str] = []
-            for p in players:
-                pname = str(p)
-                hands = player_hands.get(pname)
-                if isinstance(hands, dict):
-                    hs = _format_hands_suffix(hands.get("main_hand"), hands.get("off_hand"))
-                    if hs:
-                        formatted.append(f"{pname}({hs})")
-                        continue
-                formatted.append(pname)
-            return f"[MC事件:视野玩家变化] 16格视野内玩家: {', '.join(formatted)}"
-        return "[MC事件:视野玩家变化] 16格视野内暂无其他玩家"
     if event_name == "task_finished":
         text = str(data.get("text") or "").strip()
         if text:
@@ -254,13 +242,38 @@ def _format_non_chat_event(event_name: str, data: dict[str, Any]) -> str:
         action = str(data.get("action") or "未知动作").strip()
         status = str(data.get("status") or "completed").strip().lower()
         target = str(data.get("target") or "").strip()
+        target_uuid = str(data.get("target_uuid") or "").strip()
+        finish_cause = str(data.get("finish_cause") or "").strip()
+        message = str(data.get("message") or "").strip()
         reason = str(data.get("reason") or "").strip()
+        req_id = str(data.get("request_id") or "").strip()
+        task_idx = data.get("task_index")
+        tick = data.get("tick")
+        result_obj = data.get("result")
+
         detail = f"动作 {action}"
         if target:
             detail += f"（目标: {target}）"
+        elif target_uuid:
+            detail += f"（目标UUID: {target_uuid[:8]}）"
         detail += f" 已结束（状态: {status}"
+        if finish_cause:
+            detail += f", cause={finish_cause}"
+        if tick is not None:
+            detail += f", tick={tick}"
+        if req_id:
+            detail += f", req={req_id}"
+            if isinstance(task_idx, int):
+                detail += f"#{task_idx}"
+        if message:
+            detail += f", 说明: {message}"
         if reason:
             detail += f", 原因: {reason}"
+        if isinstance(result_obj, dict) and result_obj:
+            res_s = json.dumps(result_obj, ensure_ascii=False, separators=(",", ":"))
+            if len(res_s) > 240:
+                res_s = res_s[:237] + "..."
+            detail += f", 结果: {res_s}"
         detail += "）"
         return f"[MC事件:任务结束] {detail}"
     return f"[MC事件:{event_name}] {json.dumps(data, ensure_ascii=False)}"
@@ -391,10 +404,16 @@ def format_avatar_system_instruction(
         "  - `damage` 受击事件已内联当前血量、饱食、护甲与 8 格内附近实体，**无需再调用 `query_avatar_state`**，请直接用 `mc_action` 做出避险、反击或呼救反应。\n"
         "  - 仅在玩家明确询问背包物品、远处未知目标或当前快照确实缺少关键信息时，才调用 `query_avatar_state`。\n"
         "  - **严禁在单轮内用 `wait` + `query_avatar_state` 循环轮询**：下发 `mc_action` 后若需等待动作完成或外界变化，请直接结束本回合，不要反复等待与查询拉长单轮上下文。\n"
-        "- `mc_action` 支持 `actions`（立即投递给模组任务队列，可选 `start_time`/`end_time` tick）与 `schedule`（插件侧定时 `delay_sec`/`at_sec`，上限 "
-        f"{max_window_sec} 秒）。\n"
-        "- 请留意 `[当前游戏状态]` 中的 `动作运行态` 与 `最近完成任务`（如 `failed` 及原因）；不需要行动时可不调用工具。\n"
+        "- `mc_action` 支持 `actions`（立即投递给模组任务队列；**禁止传入 `start_time`/`end_time`/`timeout_ticks`**，可用 `args.queue`、`args.preempt` 与原语声明的 `duration_ticks`，建议小批投递以免挤占 10 条未确认回执配额）与 `schedule`（插件侧定时 `delay_sec`/`at_sec`，上限 "
+        f"{max_window_sec} 秒）。工具返回 `ok=true` 仅代表已投递（对应 `request_id`），**不代表已执行成功**。\n"
+        "- 请留意 `[当前游戏状态]` 中的 `动作运行态`（`runtime` 含 `running`/`queued`/可选 `cooldowns`，队列条目含 `task_id`/`action`/可选 `target_uuid`；`target_uuid` 仅关联最新 `entities[].uuid`，未命中时切勿沿用旧位置）与 `最近完成任务`（来自 `task_finished` 终态：`completed`/`failed`/`rejected`/`cancelled`/`preempted`/`skipped`，`follow` 定时结束仍为 `completed` 并可带 `finish_cause=timeout`；成功可带 `message`、失败/拒绝/中断可带 `reason`、原语返回数据在 `result` 对象中；仅 `notify=true` 时唤醒思考，拒绝等终态默认静默记录）；不需要行动时可不调用工具。\n"
         "- 调用完包含 `say` 的 `mc_action` 后，最终文本输出只需极简确认（如「已执行」），不要重复复述状态或写长段总结，以尽快结束本回合释放下一条消息。\n"
+        "- **实体感知字段说明（`entities` 快照与 `query_avatar_state(target=\"entities\", radius=1..24)`，默认半径 16 格）**：\n"
+        "  - 每次 `entities` 均为完整快照（空列表表示范围内无实体；缺失的可选字段表示当前无该状态，**切勿沿用旧快照的值**；原版物品/类型 ID 省略 `minecraft:`）。\n"
+        "  - `uuid` 与大写 `channel`（`PLAYER`/`FAKE_PLAYER`/`HOSTILE`/`NEUTRAL`/`PASSIVE`/`GOLEM`/`ITEM`/`VEHICLE`/`PRIMED_TNT`/`AREA_EFFECT_CLOUD`/`ENDER_DRAGON`/`ARMOR_STAND`）：跨快照请用 `uuid` 关联，勿用 `name` 去重（真人与假人可同为 `type=player`，本模组假人通道为 `FAKE_PLAYER` 并附 `player_id`）；引用的 `uuid`（如 `target_uuid`/`passengers`）可能超出本次返回配额。\n"
+        "  - `facing_deg` ∈ `[-180, 180)`：实体相对「正对假人」的水平偏角，正值沿 MC yaw 增大方向，`0` 为正对、`-180` 为背对（生物取头部朝向，其余取实体 yaw；无视觉实体不可据此推断注视）。\n"
+        "  - 相对速度（实体减假人，单位格/tick）：`radial_speed` 负=靠近/正=远离；`tangential_speed` 正=俯视顺时针（+X 转 +Z）；`vertical_speed` 正=上升；水平重合时仅保留垂直速度，偏角与水平分量未定义；`dist` 为三维距离。\n"
+        "  - 附加字段：活体含 `hp`/`max_hp`，生物含 `baby` 及可选 `target_uuid`/`angry`/`tamed`；`PLAYER`/`FAKE_PLAYER` 含 `sneaking`，两者与 `ARMOR_STAND` 的 `equipment` 仅列非空护甲槽（`head`/`chest`/`legs`/`feet`）；`ITEM` 含 `item`/`count`；`PRIMED_TNT` 含 `fuse_ticks`；`AREA_EFFECT_CLOUD` 含 `radius`/`effects`/`remaining_ticks`（-1 无限）；`VEHICLE` 含 `empty`/`passengers`；`ENDER_DRAGON` 含 `dragon_phase`；特殊生物含苦力怕 `charged`/`swelling`、史莱姆 `size`、末影人 `stared_at`。\n"
     )
     if capabilities_text:
         return f"{base}\n{capabilities_text}\n"
