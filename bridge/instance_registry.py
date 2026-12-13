@@ -79,6 +79,7 @@ class WorldSnapshot:
     inventory: list[dict[str, Any]] = field(default_factory=list)
     nearby_entities: list[dict[str, Any]] = field(default_factory=list)
     time_weather: dict[str, Any] = field(default_factory=dict)
+    sight_summary: str = ""
     capabilities: list[dict[str, Any]] = field(default_factory=list)
     capability_names: set[str] = field(default_factory=set)
     task_queue_format: str = ""
@@ -90,6 +91,24 @@ class WorldSnapshot:
     recent_events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=10))
     last_seq_by_kind: dict[str, int] = field(default_factory=dict)
     updated_at: float = 0.0
+
+    def reset_for_new_connection(self) -> None:
+        """连接换代时清空易变世界状态与 seq 水位，保留跨重连的 task_ack 去重记录。"""
+        self.pose.clear()
+        self.vitals.clear()
+        self.hands.clear()
+        self.hotbar.clear()
+        self.inventory.clear()
+        self.nearby_entities.clear()
+        self.time_weather.clear()
+        self.sight_summary = ""
+        self.capabilities.clear()
+        self.capability_names.clear()
+        self.task_queue_format = ""
+        self.runtime_state.clear()
+        self.extra_states.clear()
+        self.last_seq_by_kind.clear()
+        self.updated_at = 0.0
 
     def apply_state_report(self, kind: str, data: dict[str, Any], seq: int | None = None) -> bool:
         """合并状态上报，若 seq 乱序/重复则返回 False。"""
@@ -123,6 +142,9 @@ class WorldSnapshot:
             self.nearby_entities = [dict(e) if isinstance(e, dict) else e for e in entities]
         elif kind_l == "world_env":
             self.time_weather = dict(data)
+        elif kind_l == "sight":
+            # 1.2.0-beta：第一人称方块感知短句（最多 100 字），空串清除缓存
+            self.sight_summary = str(data.get("summary") or "").strip()
         elif kind_l == "capabilities":
             raw_caps = data.get("capabilities")
             if isinstance(raw_caps, list):
@@ -250,6 +272,7 @@ class WorldSnapshot:
         done_ttl_sec: float = 60.0,
         now_ts: float | None = None,
         max_entities: int = 16,
+        include_sight: bool = True,
     ) -> str:
         """压缩为省 token 的当前世界状态与运行态文本块。"""
         lines: list[str] = []
@@ -331,6 +354,9 @@ class WorldSnapshot:
             biome = self.time_weather.get("biome", "")
             env_parts = [str(p) for p in (t_val, weather, biome) if p != ""]
             lines.append(f"- 世界环境: {' '.join(env_parts)}".strip())
+
+        if include_sight and self.sight_summary:
+            lines.append(f"- 眼前视野: {self.sight_summary}")
 
         if self.nearby_entities:
             ent_limit = max(1, int(max_entities))
@@ -502,6 +528,8 @@ class WorldSnapshot:
             def _fmt_task(t: dict[str, Any]) -> str:
                 act = t.get("action", "?")
                 meta: list[str] = []
+                if t.get("suspended"):
+                    meta.append("已暂停")
                 tuuid = str(t.get("target_uuid") or "").strip()
                 if tuuid:
                     ent = entity_by_uuid.get(tuuid)
@@ -820,8 +848,9 @@ class InstanceRegistry:
             return False
         self._connections[conn.astrbot_id] = conn
         snapshot = self._snapshots.setdefault(conn.astrbot_id, WorldSnapshot())
-        # 新建连接（旧连接已释放）时重置 seq 水位，避免重启后 seq 从 1 开始被误判为旧包丢弃
-        snapshot.last_seq_by_kind.clear()
+        # 新建连接（旧连接已释放）换代时清空旧状态与 seq 水位，保留跨重连 task_ack 去重表
+        if old is not conn:
+            snapshot.reset_for_new_connection()
         return True
 
     def unregister_connection(self, astrbot_id: str, conn: LiveConnection | None = None) -> None:

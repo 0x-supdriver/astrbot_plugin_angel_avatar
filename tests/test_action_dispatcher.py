@@ -133,7 +133,19 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
                 )
 
     async def test_dispatch_non_blocking_tasks_queue_and_schedule(self) -> None:
-        # 先缓存模组上报的能力集
+        sent_envelopes: list[dict] = []
+
+        async def _send_text(raw: str) -> None:
+            sent_envelopes.append(json.loads(raw))
+
+        async def _close(_code: int, _reason: str) -> None:
+            return None
+
+        await self.registry.register_connection(
+            LiveConnection(astrbot_id="bot_001", send_text=_send_text, close_ws=_close)
+        )
+
+        # 建立连接后缓存模组上报的能力集
         snap = self.registry.get_snapshot("bot_001")
         snap.apply_state_report(
             "capabilities",
@@ -146,18 +158,6 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
                 ],
             },
             seq=1,
-        )
-
-        sent_envelopes: list[dict] = []
-
-        async def _send_text(raw: str) -> None:
-            sent_envelopes.append(json.loads(raw))
-
-        async def _close(_code: int, _reason: str) -> None:
-            return None
-
-        await self.registry.register_connection(
-            LiveConnection(astrbot_id="bot_001", send_text=_send_text, close_ws=_close)
         )
 
         # 未启用的能力会被拦截

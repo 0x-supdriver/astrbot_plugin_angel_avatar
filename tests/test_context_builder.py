@@ -219,6 +219,7 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertIn("radial_speed", sys_prompt)
         self.assertIn("FAKE_PLAYER", sys_prompt)
         self.assertIn("rejected", sys_prompt)
+        self.assertIn("要么全中文，要么全英文", sys_prompt)
         self.assertNotIn("surroundings", sys_prompt)
         self.assertNotIn("可选 `start_time`", sys_prompt)
 
@@ -307,6 +308,173 @@ class ContextBuilderTests(unittest.TestCase):
         )
         parsed_rej = parse_incoming_envelope(self.bot, env_rejected, self.snapshot)
         self.assertFalse(parsed_rej.should_trigger)
+
+    def test_sight_inline_dedup_and_suspended_follow(self) -> None:
+        # 1. state_report(kind="sight") 更新缓存并展示；空串清除缓存
+        self.snapshot.apply_state_report("sight", {"summary": "正前方3格是橡木门，左侧有工作台"}, seq=1)
+        self.assertIn("眼前视野: 正前方3格是橡木门，左侧有工作台", self.snapshot.format_compact_summary())
+
+        # chat 带内联 data.sight 时，事件文本包含最新视野，且 include_sight=False 避免临时上下文重复注入
+        chat_env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "chat",
+                "data": {
+                    "sender_name": "Alex",
+                    "sender_id": "u-alex",
+                    "text": "你面前是什么？",
+                    "sight": "正前方1格是钻石矿",
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed_chat = parse_incoming_envelope(self.bot, chat_env, self.snapshot)
+        self.assertEqual(parsed_chat.inline_sight, "正前方1格是钻石矿")
+        self.assertIn("眼前视野: 正前方1格是钻石矿", parsed_chat.prompt_text)
+
+        temp_no_dup = format_temp_world_context(
+            self.snapshot,
+            self.bot,
+            include_sight=not bool(parsed_chat.inline_sight),
+        )
+        self.assertNotIn("眼前视野:", temp_no_dup)
+
+        # 不带内联 sight 时回退读取缓存
+        temp_with_cache = format_temp_world_context(self.snapshot, self.bot, include_sight=True)
+        self.assertIn("眼前视野: 正前方3格是橡木门，左侧有工作台", temp_with_cache)
+
+        # 空串清除缓存
+        self.snapshot.apply_state_report("sight", {"summary": ""}, seq=2)
+        self.assertNotIn("眼前视野:", self.snapshot.format_compact_summary())
+
+        # 2. runtime.running.suspended 展示
+        self.snapshot.apply_state_report(
+            "runtime",
+            {
+                "player_id": "bot_1",
+                "tick": 200,
+                "running": [
+                    {"task_id": "t1", "action": "attack", "target_uuid": "zzzz1111"},
+                    {"task_id": "t2", "action": "follow", "suspended": True, "target_uuid": "aaaa2222"},
+                ],
+                "queued": [],
+            },
+            seq=1,
+        )
+        rt_summary = self.snapshot.format_compact_summary()
+        self.assertIn("follow(已暂停, target_uuid=aaaa2222)", rt_summary)
+        # 恢复时省略 suspended
+        self.snapshot.apply_state_report(
+            "runtime",
+            {
+                "player_id": "bot_1",
+                "tick": 210,
+                "running": [{"task_id": "t2", "action": "follow", "target_uuid": "aaaa2222"}],
+                "queued": [],
+            },
+            seq=2,
+        )
+        self.assertNotIn("已暂停", self.snapshot.format_compact_summary())
+
+    def test_inventory_changed_nearby_death_kill_and_ore_spotted(self) -> None:
+        # 预置背包缓存，确保 inventory_changed 不会修改缓存
+        self.snapshot.apply_state_report(
+            "inventory",
+            {"items": [{"slot": 9, "id": "minecraft:apple", "count": 5}]},
+            seq=1,
+        )
+        inv_env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "inventory_changed",
+                "data": {
+                    "player": "Alex",
+                    "player_id": "550e8400-e29b-41d4-a716-446655440000",
+                    "added": [
+                        {"item": "minecraft:diamond_sword", "count": 1, "enchantments": {"minecraft:sharpness": 5}},
+                        {"item": "diamond", "count": 3},
+                    ],
+                    "removed": [{"item": "apple", "count": 2}],
+                    "truncated": True,
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed_inv = parse_incoming_envelope(self.bot, inv_env, self.snapshot)
+        self.assertTrue(parsed_inv.should_trigger)
+        self.assertEqual(parsed_inv.sender_name, "Alex")
+        self.assertEqual(parsed_inv.sender_id, "550e8400-e29b-41d4-a716-446655440000")
+        self.assertIn("[MC事件:背包存取]", parsed_inv.prompt_text)
+        self.assertIn("diamond_swordx1[sharpness:5]", parsed_inv.prompt_text)
+        self.assertIn("拿走: applex2", parsed_inv.prompt_text)
+        self.assertIn("部分条目已省略", parsed_inv.prompt_text)
+        # 禁止将差量再次加减到状态缓存上
+        self.assertEqual(self.snapshot.inventory, [{"slot": 9, "id": "minecraft:apple", "count": 5}])
+
+        # nearby_player_death
+        npd_env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "nearby_player_death",
+                "data": {
+                    "victim_name": "Steve",
+                    "victim_id": "u-steve",
+                    "dim": "overworld",
+                    "x": 100,
+                    "y": 64,
+                    "z": -20,
+                    "message": "Steve fell from a high place",
+                    "damage_source": "fall",
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed_npd = parse_incoming_envelope(self.bot, npd_env, self.snapshot)
+        self.assertEqual(parsed_npd.sender_name, "Steve")
+        self.assertIn("[MC事件:附近玩家死亡]", parsed_npd.prompt_text)
+        self.assertIn("overworld(100,64,-20)", parsed_npd.prompt_text)
+        self.assertIn("Steve fell from a high place", parsed_npd.prompt_text)
+
+        # kill_player 带位置字段
+        kp_env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "kill_player",
+                "data": {
+                    "victim_name": "Bandit",
+                    "dim": "the_nether",
+                    "x": 12,
+                    "y": 70,
+                    "z": -8,
+                    "message": "Bandit was slain by Bot",
+                    "damage_source": "player",
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed_kp = parse_incoming_envelope(self.bot, kp_env, self.snapshot)
+        self.assertIn("[MC事件:击杀玩家]", parsed_kp.prompt_text)
+        self.assertIn("the_nether(12,70,-8)", parsed_kp.prompt_text)
+
+        # ore_spotted 整条合并
+        ore_env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "ore_spotted",
+                "data": {
+                    "dim": "overworld",
+                    "ores": [
+                        {"block": "deepslate_diamond_ore", "dx": -2, "dy": 1, "dz": 3},
+                        {"block": "create:zinc_ore", "dx": 4, "dy": 0, "dz": -1},
+                    ],
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed_ore = parse_incoming_envelope(self.bot, ore_env, self.snapshot)
+        self.assertIn("[MC事件:发现矿石]", parsed_ore.prompt_text)
+        self.assertIn("deepslate_diamond_ore(偏移-2,+1,+3)", parsed_ore.prompt_text)
+        self.assertIn("create:zinc_ore(偏移+4,+0,-1)", parsed_ore.prompt_text)
 
 
 if __name__ == "__main__":

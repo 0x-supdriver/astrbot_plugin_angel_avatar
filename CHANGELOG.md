@@ -23,6 +23,10 @@
   - `runtime` 改为完整可覆盖快照（移除 `done`、`active_targets` 及 `start_time`/`end_time`/`timeout_ticks`，缺失 `cooldowns` 时清空；`target_uuid` 仅关联最新 `entities[].uuid`）；
   - `mc_action` 移除并拒绝 `start_time`/`end_time`/`timeout_ticks`（含 `0`），返回值新增 `request_id` 与 `dispatched_only: true`，明确区分已投递与执行成功；保留 `schedule` 与 `args.queue`/`args.preempt`/`duration_ticks`；
   - 协议新增 `s2c` 独立信封 `task_ack`，按假人与 `task_id` 跨重连去重（不依赖 32 条展示缓存）、同连接回执（含首次最多 4 次 ACK，写缓存失败不发 ACK）；支持 `request_id`/`task_index`/`message`/`reason`/`finish_cause`/`result` 与新终态集合（`completed`/`failed`/`rejected`/`cancelled`/`preempted`/`skipped`，移除通用 `timeout`）；仅首次收到且 `notify=true` 时唤醒模型，拒绝等终态默认静默记录。
+- **第一人称视野、跟随暂停与新游戏事件适配（对齐模组 `1.2.0-beta`）**：
+  - 新增第九类状态 `sight`（`眼前视野` 第一人称方块感知短句，空串清除缓存）；`chat`/`damage`/`death` 优先消费事件内联 `data.sight`，并自动避免在 `[当前游戏状态]` 重复注入；
+  - `runtime.running` 支持展示 `suspended=true`（`已暂停`，攻击锁定目标期间暂停跟随、结束后自动恢复）；连接换代时自动清空旧世界状态与 `seq` 水位（保留跨重连 `task_ack` 去重记录）；
+  - 新增 `inventory_changed`（玩家存取假人物品净变化，不二次改写背包缓存）、`nearby_player_death`（附近玩家死亡位置与死因）、`kill_player` 位置字段与 `ore_spotted`（视野内矿石整条合并提醒）事件解析。
 - **事件筛选与 `damage.nearby` 边界（破坏性变更）**：
   - 移除已下线的 `sight_player` 事件及 `trigger_on_sight_player` 配置项；
   - `damage.nearby` 仅用于当次受击提示，不再写回 `nearby_entities` 避免覆盖完整 `entities` 缓存。

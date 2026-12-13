@@ -302,7 +302,10 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snap.inventory, [])
         self.assertNotIn("护甲装备", snap.format_compact_summary())
 
-        # 重连注册连接后应重置 seq 水位，允许重启后的 mod 从 seq=1 上报
+        # 重连换代后清空旧世界状态并重置 seq 水位，但保留跨重连 task_ack 去重表
+        snap.apply_state_report("sight", {"summary": "旧视野"}, seq=1)
+        snap.record_task_finished({"task_id": "keep-ack-1", "action": "move", "status": "completed"})
+
         async def _noop_send(_: str) -> None:
             return None
 
@@ -312,6 +315,9 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
         await reg.register_connection(
             LiveConnection(astrbot_id="bot_001", send_text=_noop_send, close_ws=_noop_close)
         )
+        self.assertEqual(snap.sight_summary, "")
+        self.assertEqual(snap.pose, {})
+        self.assertIn("keep-ack-1", snap.task_ack_counts)
         self.assertTrue(snap.apply_state_report("pose", {"x": 1.0, "y": 64.0, "z": 1.0, "dim": "overworld"}, seq=1))
 
     async def test_high_priority_and_damage_storm_guard(self) -> None:

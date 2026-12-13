@@ -202,6 +202,7 @@ def create_synthetic_event(
     event.is_at_or_wake_command = True
     event.set_extra("angelavatar_bot_id", bot.astrbot_id)
     event.set_extra("angelavatar_event_name", parsed.event_name)
+    event.set_extra("angelavatar_has_inline_sight", bool(parsed.inline_sight))
     event.set_extra("angelavatar_bypass_angelheart", bypass_angelheart)
     # 延迟到 on_llm_request 按用户配置的 context_event_ttl_sec 与最新快照动态生成临时上下文，
     # 避免写死 180s TTL 或在排队后使用陈旧快照。
