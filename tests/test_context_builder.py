@@ -476,6 +476,49 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertIn("deepslate_diamond_ore(偏移-2,+1,+3)", parsed_ore.prompt_text)
         self.assertIn("create:zinc_ore(偏移+4,+0,-1)", parsed_ore.prompt_text)
 
+    def test_dimension_structure_and_environment_changed_events(self) -> None:
+        dim_env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "dimension_changed",
+                "data": {"from": "overworld", "to": "the_nether"},
+            },
+            direction=DIR_C2S,
+        )
+        parsed_dim = parse_incoming_envelope(self.bot, dim_env, self.snapshot)
+        self.assertTrue(parsed_dim.should_trigger)
+        self.assertEqual(parsed_dim.prompt_text, "[MC事件:切换维度] 从 overworld 进入 the_nether")
+
+        struct_env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "structure_changed",
+                "data": {
+                    "dim": "overworld",
+                    "entered": ["village_plains", "modid:sky_fortress"],
+                    "exited": ["village_plains"],
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed_struct = parse_incoming_envelope(self.bot, struct_env, self.snapshot)
+        self.assertTrue(parsed_struct.should_trigger)
+        self.assertIn("[MC事件:结构变化]", parsed_struct.prompt_text)
+        self.assertIn("进入: village_plains, modid:sky_fortress", parsed_struct.prompt_text)
+        self.assertIn("离开: village_plains", parsed_struct.prompt_text)
+
+        env_chg = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "environment_changed",
+                "data": {"dim": "overworld", "from": "surface", "to": "cave"},
+            },
+            direction=DIR_C2S,
+        )
+        parsed_env = parse_incoming_envelope(self.bot, env_chg, self.snapshot)
+        self.assertTrue(parsed_env.should_trigger)
+        self.assertEqual(parsed_env.prompt_text, "[MC事件:环境变化] 在 overworld 从地表进入地下洞穴")
+
 
 if __name__ == "__main__":
     unittest.main()

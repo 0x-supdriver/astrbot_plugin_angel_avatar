@@ -7,6 +7,10 @@ from typing import Any, Awaitable, Callable
 
 from .action_dispatcher import ActionDispatcher
 from .instance_registry import InstanceRegistry, LiveConnection
+try:
+    from ..core.event_registry import GAME_EVENT_REGISTRY
+except ImportError:
+    from core.event_registry import GAME_EVENT_REGISTRY
 from .protocol import (
     DIR_S2C,
     MSG_BATCH,
@@ -91,7 +95,7 @@ class BridgeEnvelopeHandler:
 
         if env.type == MSG_EVENT:
             ev_name = str(env.payload.get("event") or env.payload.get("name") or "").strip().lower()
-            if ev_name == "task_finished" and self.registry is not None:
+            if GAME_EVENT_REGISTRY.requires_task_ack(ev_name) and self.registry is not None:
                 data = env.payload.get("data")
                 data_dict = data if isinstance(data, dict) else env.payload
                 task_id = str(data_dict.get("task_id") or "").strip()

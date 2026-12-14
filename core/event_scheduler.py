@@ -7,23 +7,18 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
+from .event_registry import EventPriority, GAME_EVENT_REGISTRY
+
 DispatchFn = Callable[[], Awaitable[None]]
 
-PRIO_CHAT = 0
-PRIO_DEATH = 1
-PRIO_DAMAGE = 2
-PRIO_OTHER = 3
+PRIO_CHAT = int(EventPriority.CHAT)
+PRIO_DEATH = int(EventPriority.DEATH)
+PRIO_DAMAGE = int(EventPriority.DAMAGE)
+PRIO_OTHER = int(EventPriority.NORMAL)
 
 
 def event_priority(event_name: str) -> int:
-    name = (event_name or "").strip().lower()
-    if name == "chat":
-        return PRIO_CHAT
-    if name == "death":
-        return PRIO_DEATH
-    if name == "damage":
-        return PRIO_DAMAGE
-    return PRIO_OTHER
+    return GAME_EVENT_REGISTRY.priority_of(event_name)
 
 
 @dataclass(slots=True)

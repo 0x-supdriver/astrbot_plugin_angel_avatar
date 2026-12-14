@@ -13,9 +13,12 @@ try:
 except ImportError:
     from bridge.instance_registry import BotEntry, WorldSnapshot
     from bridge.protocol import MSG_EVENT, MSG_STATE_REPORT, Envelope
+from .event_registry import EVENT_CHAT, GAME_EVENT_REGISTRY
 
 
-HIGH_PRIORITY_EVENTS = frozenset({"chat", "damage", "death"})
+HIGH_PRIORITY_EVENTS = frozenset(
+    spec.name for spec in GAME_EVENT_REGISTRY.list_specs() if spec.high_priority
+)
 
 
 @dataclass(slots=True)
@@ -32,7 +35,7 @@ class ParsedGameInput:
 
     @property
     def is_high_priority(self) -> bool:
-        return self.is_chat or self.event_name in HIGH_PRIORITY_EVENTS
+        return self.is_chat or GAME_EVENT_REGISTRY.is_high_priority(self.event_name)
 
 
 def _is_self_sender(bot: BotEntry, sender_id: str, sender_name: str, player_id: str = "") -> bool:
@@ -78,12 +81,13 @@ def parse_incoming_envelope(
         )
 
     if envelope.type == MSG_EVENT:
-        event_name = str(payload.get("event") or "unknown").strip().lower()
+        raw_event_name = str(payload.get("event") or "unknown").strip().lower()
+        event_name = GAME_EVENT_REGISTRY.canonical_name(raw_event_name)
         data = payload.get("data")
         data_dict = data if isinstance(data, dict) else {"raw": data}
         snapshot.record_event(event_name, data_dict)
 
-        if event_name == "chat":
+        if event_name == EVENT_CHAT:
             sender_name = str(
                 data_dict.get("sender_name")
                 or data_dict.get("sender")
@@ -102,12 +106,16 @@ def parse_incoming_envelope(
                     prompt_text="",
                     sender_id=sender_id or "mc_player",
                     sender_name=sender_name,
-                    event_name="chat",
+                    event_name=EVENT_CHAT,
                     is_chat=True,
                     should_trigger=False,
                 )
             prefix = f"[MC聊天/{channel}]" if channel and channel != "global" else "[MC聊天]"
-            inline_sight = str(data_dict.get("sight") or "").strip()
+            inline_sight = (
+                str(data_dict.get("sight") or "").strip()
+                if GAME_EVENT_REGISTRY.supports_inline_sight(event_name)
+                else ""
+            )
             chat_prompt = f"{prefix} {sender_name}: {text}"
             if inline_sight:
                 chat_prompt += f"（眼前视野: {inline_sight}）"
@@ -115,44 +123,21 @@ def parse_incoming_envelope(
                 prompt_text=chat_prompt,
                 sender_id=sender_id or sender_name,
                 sender_name=sender_name,
-                event_name="chat",
+                event_name=EVENT_CHAT,
                 is_chat=True,
                 should_trigger=True,
                 inline_sight=inline_sight,
             )
 
-        sender_name = str(
-            data_dict.get("player")
-            or data_dict.get("player_name")
-            or data_dict.get("victim_name")
-            or data_dict.get("attacker")
-            or data_dict.get("source")
-            or "Minecraft世界"
-        ).strip()
-        sender_id = str(
-            data_dict.get("sender_id")
-            or data_dict.get("player_id")
-            or data_dict.get("victim_id")
-            or f"mc_event:{event_name}"
-        ).strip()
-
-        # 消费模组在 damage 事件中内联的 vitals 与 nearby 实体，避免 LLM 二次调用 query_avatar_state
-        if event_name == "damage":
-            _merge_inline_damage_snapshot(snapshot, data_dict)
-
+        sender_id, sender_name = GAME_EVENT_REGISTRY.extract_sender(event_name, data_dict)
+        GAME_EVENT_REGISTRY.apply_snapshot_hook(event_name, snapshot, data_dict)
         inline_sight = (
             str(data_dict.get("sight") or "").strip()
-            if event_name in ("damage", "death")
+            if GAME_EVENT_REGISTRY.supports_inline_sight(event_name)
             else ""
         )
-        summary = _format_non_chat_event(event_name, data_dict)
-        should_trigger = True
-        if event_name == "task_finished":
-            if "notify" in data_dict:
-                should_trigger = bool(data_dict.get("notify"))
-            else:
-                st = str(data_dict.get("status") or "").strip().lower()
-                should_trigger = st == "failed" or bool(data_dict.get("text"))
+        summary = GAME_EVENT_REGISTRY.format_event(event_name, data_dict)
+        should_trigger = GAME_EVENT_REGISTRY.should_trigger(event_name, data_dict)
         return ParsedGameInput(
             prompt_text=summary,
             sender_id=sender_id,
@@ -173,221 +158,8 @@ def parse_incoming_envelope(
     )
 
 
-def _merge_inline_damage_snapshot(snapshot: WorldSnapshot, data: dict[str, Any]) -> None:
-    """将模组 damage 事件内联的血量/饱食/护甲同步回本地快照。
-
-    1.2.0-beta：damage.nearby 仅用于当次受击上下文（8 格内至多 5 条），
-    禁止写回 snapshot.nearby_entities，避免覆盖完整的 entities 缓存。
-    """
-    hp = data.get("health_after", data.get("health"))
-    if isinstance(hp, (int, float)):
-        snapshot.vitals["hp"] = hp
-    if isinstance(data.get("max_hp"), (int, float)):
-        snapshot.vitals["max_hp"] = data["max_hp"]
-    if isinstance(data.get("food"), (int, float)):
-        snapshot.vitals["food"] = data["food"]
-    if isinstance(data.get("armor"), (int, float)):
-        snapshot.vitals["armor"] = data["armor"]
-
-
-def _compact_item_id(item_id: Any) -> str:
-    text = str(item_id or "").strip()
-    if text.startswith("minecraft:"):
-        return text[len("minecraft:"):]
-    return text
-
-
-def _format_hands_suffix(main_hand: Any, off_hand: Any) -> str:
-    parts: list[str] = []
-    mh = _compact_item_id(main_hand)
-    oh = _compact_item_id(off_hand)
-    if mh:
-        parts.append(f"主手:{mh}")
-    if oh:
-        parts.append(f"副手:{oh}")
-    return ", ".join(parts)
-
-
-def _format_inline_nearby(nearby: Any) -> str:
-    if not isinstance(nearby, list) or not nearby:
-        return ""
-    items: list[str] = []
-    for ent in nearby[:5]:
-        if not isinstance(ent, dict):
-            continue
-        name = ent.get("name") or ent.get("type") or "unknown"
-        dist = ent.get("dist")
-        items.append(f"{name}({dist:.1f}m)" if isinstance(dist, (int, float)) else str(name))
-    return ", ".join(items)
-
-
-def _format_item_delta_list(items: Any) -> str:
-    if not isinstance(items, list) or not items:
-        return ""
-    parts: list[str] = []
-    for entry in items[:12]:
-        if not isinstance(entry, dict):
-            continue
-        item_id = _compact_item_id(entry.get("item") or entry.get("id") or "")
-        if not item_id:
-            continue
-        count = entry.get("count", 1)
-        desc = f"{item_id}x{count}"
-        ench = entry.get("enchantments")
-        if isinstance(ench, dict) and ench:
-            e_str = ",".join(f"{_compact_item_id(k)}:{v}" for k, v in list(ench.items())[:4])
-            desc += f"[{e_str}]"
-        elif isinstance(ench, list) and ench:
-            e_str = ",".join(_compact_item_id(e) for e in ench[:4] if _compact_item_id(e))
-            if e_str:
-                desc += f"[{e_str}]"
-        parts.append(desc)
-    return ", ".join(parts)
-
-
-def _format_pos_dim(data: dict[str, Any]) -> str:
-    dim = str(data.get("dim") or "").strip()
-    x, y, z = data.get("x"), data.get("y"), data.get("z")
-    pos = ""
-    if all(isinstance(v, (int, float)) for v in (x, y, z)):
-        if all(isinstance(v, int) or float(v).is_integer() for v in (x, y, z)):
-            pos = f"({int(x)},{int(y)},{int(z)})"
-        else:
-            pos = f"({float(x):.1f},{float(y):.1f},{float(z):.1f})"
-    if dim and pos:
-        return f"{dim}{pos}"
-    return dim or pos
-
-
 def _format_non_chat_event(event_name: str, data: dict[str, Any]) -> str:
-    if event_name == "damage":
-        src = data.get("attacker") or data.get("source") or "未知来源"
-        amount = data.get("amount", "?")
-        hp = data.get("health_after", data.get("health", "?"))
-        max_hp = data.get("max_hp")
-        hp_str = f"{hp}/{max_hp}" if max_hp is not None else f"{hp}"
-        extras: list[str] = []
-        if data.get("food") is not None:
-            extras.append(f"饱食{data['food']}/20")
-        if data.get("armor") is not None:
-            extras.append(f"护甲{data['armor']}")
-        nearby_str = _format_inline_nearby(data.get("nearby"))
-        if nearby_str:
-            extras.append(f"8格内实体: {nearby_str}")
-        inline_sight = str(data.get("sight") or "").strip()
-        if inline_sight:
-            extras.append(f"眼前视野: {inline_sight}")
-        extra_tail = f"（{', '.join(extras)}）" if extras else ""
-        return f"[MC事件:受击] 受到来自 {src} 的 {amount} 点伤害，当前生命 {hp_str}{extra_tail}"
-    if event_name == "death":
-        cause = data.get("message") or data.get("source") or "未知原因"
-        inline_sight = str(data.get("sight") or "").strip()
-        sight_tail = f"，眼前视野: {inline_sight}" if inline_sight else ""
-        return f"[MC事件:死亡] 假人已死亡（{cause}{sight_tail}）"
-    if event_name == "inventory_changed":
-        player = str(data.get("player") or data.get("player_name") or "玩家").strip()
-        added_s = _format_item_delta_list(data.get("added"))
-        removed_s = _format_item_delta_list(data.get("removed"))
-        segs: list[str] = []
-        if added_s:
-            segs.append(f"放入: {added_s}")
-        if removed_s:
-            segs.append(f"拿走: {removed_s}")
-        detail = "；".join(segs) if segs else "背包发生变动"
-        if data.get("truncated"):
-            detail += "（部分条目已省略）"
-        return f"[MC事件:背包存取] 玩家 {player} 存取了你的物品（{detail}）"
-    if event_name == "nearby_player_death":
-        victim = str(data.get("victim_name") or data.get("player_name") or "玩家").strip()
-        loc = _format_pos_dim(data)
-        msg = str(data.get("message") or "").strip()
-        dmg_src = str(data.get("damage_source") or "").strip()
-        reason_parts = [p for p in (msg, f"来源:{dmg_src}" if dmg_src and dmg_src not in msg else "") if p]
-        loc_part = f"在 {loc} " if loc else ""
-        reason_tail = f"（{'，'.join(reason_parts)}）" if reason_parts else ""
-        return f"[MC事件:附近玩家死亡] 玩家 {victim} {loc_part}死亡{reason_tail}"
-    if event_name == "kill_player":
-        victim = str(data.get("victim_name") or data.get("player_name") or data.get("target") or "玩家").strip()
-        loc = _format_pos_dim(data)
-        msg = str(data.get("message") or "").strip()
-        dmg_src = str(data.get("damage_source") or "").strip()
-        meta = [p for p in (f"位置:{loc}" if loc else "", msg, f"来源:{dmg_src}" if dmg_src and dmg_src not in msg else "") if p]
-        meta_tail = f"（{'，'.join(meta)}）" if meta else ""
-        return f"[MC事件:击杀玩家] 击杀了玩家 {victim}{meta_tail}"
-    if event_name == "ore_spotted":
-        dim = str(data.get("dim") or "").strip()
-        ores_raw = data.get("ores")
-        ore_parts: list[str] = []
-        if isinstance(ores_raw, list):
-            for o in ores_raw[:16]:
-                if not isinstance(o, dict):
-                    continue
-                blk = _compact_item_id(o.get("block") or "")
-                if not blk:
-                    continue
-                dx, dy, dz = o.get("dx"), o.get("dy"), o.get("dz")
-                if all(isinstance(v, (int, float)) for v in (dx, dy, dz)):
-                    ore_parts.append(f"{blk}(偏移{int(dx):+d},{int(dy):+d},{int(dz):+d})")
-                else:
-                    ore_parts.append(blk)
-        dim_prefix = f"在 {dim} " if dim else ""
-        ore_str = ", ".join(ore_parts) if ore_parts else "未知矿石"
-        return f"[MC事件:发现矿石] {dim_prefix}视野内发现矿石: {ore_str}"
-    if event_name == "join":
-        player = data.get("player_name") or data.get("sender") or "玩家"
-        return f"[MC事件:加入] 玩家 {player} 加入了游戏"
-    if event_name == "leave":
-        player = data.get("player_name") or data.get("sender") or "玩家"
-        return f"[MC事件:离开] 玩家 {player} 离开了游戏"
-    if event_name == "advancement":
-        player = data.get("player_name") or ""
-        adv = data.get("advancement") or data.get("title") or ""
-        return f"[MC事件:成就] {player} 达成成就 {adv}".strip()
-    if event_name == "dimension_change":
-        dim = data.get("to") or data.get("dimension") or ""
-        return f"[MC事件:切换维度] 当前进入 {dim}".strip()
-    if event_name == "task_finished":
-        text = str(data.get("text") or "").strip()
-        if text:
-            return f"[MC事件:任务结束] {text}"
-        action = str(data.get("action") or "未知动作").strip()
-        status = str(data.get("status") or "completed").strip().lower()
-        target = str(data.get("target") or "").strip()
-        target_uuid = str(data.get("target_uuid") or "").strip()
-        finish_cause = str(data.get("finish_cause") or "").strip()
-        message = str(data.get("message") or "").strip()
-        reason = str(data.get("reason") or "").strip()
-        req_id = str(data.get("request_id") or "").strip()
-        task_idx = data.get("task_index")
-        tick = data.get("tick")
-        result_obj = data.get("result")
-
-        detail = f"动作 {action}"
-        if target:
-            detail += f"（目标: {target}）"
-        elif target_uuid:
-            detail += f"（目标UUID: {target_uuid[:8]}）"
-        detail += f" 已结束（状态: {status}"
-        if finish_cause:
-            detail += f", cause={finish_cause}"
-        if tick is not None:
-            detail += f", tick={tick}"
-        if req_id:
-            detail += f", req={req_id}"
-            if isinstance(task_idx, int):
-                detail += f"#{task_idx}"
-        if message:
-            detail += f", 说明: {message}"
-        if reason:
-            detail += f", 原因: {reason}"
-        if isinstance(result_obj, dict) and result_obj:
-            res_s = json.dumps(result_obj, ensure_ascii=False, separators=(",", ":"))
-            if len(res_s) > 240:
-                res_s = res_s[:237] + "..."
-            detail += f", 结果: {res_s}"
-        detail += "）"
-        return f"[MC事件:任务结束] {detail}"
-    return f"[MC事件:{event_name}] {json.dumps(data, ensure_ascii=False)}"
+    return GAME_EVENT_REGISTRY.format_event(event_name, data)
 
 
 def build_angelheart_context_json(
@@ -527,7 +299,7 @@ def format_avatar_system_instruction(
         "- **运行态、视野与事件回执说明**：\n"
         "  - `动作运行态`（`runtime`）包含 `running`/`queued`/可选 `cooldowns`，队列条目含 `task_id`/`action`/可选 `target_uuid`；`target_uuid` 仅关联最新 `entities[].uuid`，未命中时切勿沿用旧位置。若 `follow` 附带 `已暂停`（`suspended=true`），说明正在攻击目标，攻击结束后会自动恢复，无需重发跟随。\n"
         "  - `最近完成任务` 来自 `task_finished` 终态（`completed`/`failed`/`rejected`/`cancelled`/`preempted`/`skipped`；`follow` 定时结束仍为 `completed` 并可带 `finish_cause=timeout`）；成功可带 `message`、失败/拒绝/中断可带 `reason`、原语返回数据在 `result` 中（如 `query_blocks` 半径 1~4 格环视可见方块的 `counts`/`samples`）；仅 `notify=true` 时唤醒思考，拒绝等终态默认静默记录。\n"
-        "  - `眼前视野`（`sight`）为第一人称方块感知短句（每 20 tick 自动更新，`chat`/`damage`/`death` 已内联最新一份，也可下发 `sight` 动作提前刷新）；`[MC事件:发现矿石]`（`ore_spotted`）中的偏移 `(dx,dy,dz)` 以采样时假人脚下方块为原点沿世界坐标轴计算；`[MC事件:背包存取]`（`inventory_changed`）仅描述玩家刚刚放入/拿走的净变化。\n"
+        "  - `眼前视野`（`sight`）为第一人称方块感知短句（每 20 tick 自动更新，`chat`/`damage`/`death` 已内联最新一份，也可下发 `sight` 动作提前刷新）；`[MC事件:发现矿石]`（`ore_spotted`）中的偏移 `(dx,dy,dz)` 以采样时假人脚下方块为原点沿世界坐标轴计算；`[MC事件:背包存取]`（`inventory_changed`）仅描述玩家刚刚放入/拿走的净变化；`[MC事件:环境变化]`（`environment_changed`）仅反映地表与地下洞穴切换，不代表发现了废弃矿井。\n"
         "- **实体感知字段说明（`entities` 主动同步快照，默认半径 16 格）**：\n"
         "  - 每次 `entities` 均为完整快照（空列表表示范围内无实体；缺失的可选字段表示当前无该状态，**切勿沿用旧快照的值**；原版物品/类型 ID 省略 `minecraft:`）。\n"
         "  - `id`（`uuid` 前 8 位）与大写通道 `channel`（`PLAYER`/`FAKE_PLAYER`/`HOSTILE`/`NEUTRAL`/`PASSIVE`/`GOLEM`/`ITEM`/`VEHICLE`/`PRIMED_TNT`/`AREA_EFFECT_CLOUD`/`ENDER_DRAGON`/`ARMOR_STAND`）：跨快照按 `uuid` 关联，勿用 `name` 去重（真人与假人可同为 `type=player`，本模组假人通道为 `FAKE_PLAYER` 并附 `pid` 即 `player_id`）；引用的 `uuid`（`目标`/`乘客`）可能超出展示配额。\n"

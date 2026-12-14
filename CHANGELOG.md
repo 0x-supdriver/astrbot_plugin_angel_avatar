@@ -4,7 +4,7 @@
 
 ---
 
-## [1.1.0-beta] - 2026-12-13
+## [1.1.0-beta] - 2026-12-14
 
 > **破坏性更新（Breaking Change）**：本版本重构了网络连接模型与独立配置页交互，**仅兼容模组 `1.2.0-beta` 及以上版本**。请同步升级 Minecraft 服务端与客户端模组至 `1.2.0-beta`+。
 
@@ -26,7 +26,7 @@
 - **第一人称视野、跟随暂停与新游戏事件适配（对齐模组 `1.2.0-beta`）**：
   - 新增第九类状态 `sight`（`眼前视野` 第一人称方块感知短句，空串清除缓存）；`chat`/`damage`/`death` 优先消费事件内联 `data.sight`，并自动避免在 `[当前游戏状态]` 重复注入；
   - `runtime.running` 支持展示 `suspended=true`（`已暂停`，攻击锁定目标期间暂停跟随、结束后自动恢复）；连接换代时自动清空旧世界状态与 `seq` 水位（保留跨重连 `task_ack` 去重记录）；
-  - 新增 `inventory_changed`（玩家存取假人物品净变化，不二次改写背包缓存）、`nearby_player_death`（附近玩家死亡位置与死因）、`kill_player` 位置字段与 `ore_spotted`（视野内矿石整条合并提醒）事件解析。
+  - 新增 `inventory_changed`（玩家存取假人物品净变化，不二次改写背包缓存）、`nearby_player_death`（附近玩家死亡位置与死因）、`kill_player` 位置字段、`ore_spotted`（视野内矿石整条合并提醒）以及 `dimension_changed` / `structure_changed` / `environment_changed`（跨维度、进出结构与地表/洞穴环境变化）事件解析。
 - **事件筛选与 `damage.nearby` 边界（破坏性变更）**：
   - 移除已下线的 `sight_player` 事件及 `trigger_on_sight_player` 配置项；
   - `damage.nearby` 仅用于当次受击提示，不再写回 `nearby_entities` 避免覆盖完整 `entities` 缓存。
@@ -35,6 +35,8 @@
 - **文档补充**：在 `README.md` 新增 Caddy / Nginx 反代模板与 Docker `127.0.0.1:6199:6199` 安全映射示例。
 
 ### 优化
+- **统一事件类型抽象与注册中心（`core/event_registry.py`）**：将原先分散在 `context_builder`、`event_scheduler`、`instance_registry` 与 `envelope_handler` 的 14 类游戏事件元数据（规范名/别名、调度优先级、冷却策略、内联 `sight` 标记、`task_ack` 标记、发送者提取、快照钩子与格式化器）收口为单一事实源 `EventSpec` + `GAME_EVENT_REGISTRY`，未知事件自动走通用兜底。
+- **系统提示词维护**：重整控制说明结构，对齐摘要中文标签与 `1.2.0-beta` 协议字段，并新增「公屏发言与回复要么全中文要么全英文，不要中英混杂」语言约束。
 - **独立配置页交互升级**：
   - 假人列表支持卡片式展开反向连接配置（拆分为服务地址、路径前缀、目标 `player_id` 与实时组装 URL 预览）及连接状态/占用/错误提示；
   - 在 `BOT_TO_MOD_WS` 与 `BOT_TO_MOD_WSS` 之间切换时自动切换 `ws://` ↔ `wss://` 前缀并保留已填字段；切回 `MOD_TO_BOT` 时保留已填配置不丢失；

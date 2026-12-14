@@ -21,6 +21,11 @@ from .protocol import (
     split_mod_ws_url,
 )
 
+try:
+    from ..core.event_registry import CooldownPolicy, GAME_EVENT_REGISTRY
+except ImportError:
+    from core.event_registry import CooldownPolicy, GAME_EVENT_REGISTRY
+
 
 SendTextFn = Callable[[str], Awaitable[None]]
 CloseWsFn = Callable[[int, str], Awaitable[None]]
@@ -881,12 +886,13 @@ class InstanceRegistry:
         """判断当前上行事件是否应触发主管道 LLM 思考（含受击防风暴冷却）。"""
         ev = (event_name or "").strip().lower()
         now = time.monotonic()
+        policy = GAME_EVENT_REGISTRY.cooldown_of(ev)
 
-        if ev == "chat" or ev == "death" or (high_priority and ev != "damage"):
+        if policy == CooldownPolicy.BYPASS or (high_priority and policy != CooldownPolicy.DAMAGE):
             self._last_trigger_ts[astrbot_id] = now
             return True
 
-        if ev == "damage":
+        if policy == CooldownPolicy.DAMAGE:
             last_dmg = self._last_damage_trigger_ts.get(astrbot_id, 0.0)
             if now - last_dmg < max(0.0, damage_cooldown_sec):
                 return False
