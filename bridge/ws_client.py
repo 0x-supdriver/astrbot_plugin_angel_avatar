@@ -14,6 +14,7 @@ import random
 import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
+from urllib.parse import unquote
 
 import aiohttp
 from aiohttp import WSMsgType
@@ -56,6 +57,7 @@ class BridgeWebSocketClientManager:
         dispatcher: ActionDispatcher,
         on_game_event: EventCallback,
         logger: Any,
+        on_connect: Callable[[str], Awaitable[None]] | None = None,
         on_disconnect: Callable[[str], Awaitable[None]] | None = None,
         initial_backoff_sec: float = 2.0,
         max_backoff_sec: float = 30.0,
@@ -66,6 +68,7 @@ class BridgeWebSocketClientManager:
         self.dispatcher = dispatcher
         self.on_game_event = on_game_event
         self.logger = logger
+        self.on_connect = on_connect
         self.on_disconnect = on_disconnect
         self.initial_backoff_sec = max(0.05, float(initial_backoff_sec))
         self.max_backoff_sec = max(self.initial_backoff_sec, float(max_backoff_sec))
@@ -292,6 +295,13 @@ class BridgeWebSocketClientManager:
                             message=reason.encode("utf-8", errors="ignore"),
                         )
 
+                    resp_headers = getattr(getattr(ws, "_response", None), "headers", None) or {}
+                    raw_hdr_pid = str(resp_headers.get("X-Avatar-Player-Id") or "").strip()
+                    raw_hdr_dname = str(resp_headers.get("X-Avatar-Display-Name") or "").strip()
+                    decoded_dname = unquote(raw_hdr_dname).strip() if raw_hdr_dname else ""
+                    fallback_pid = str(getattr(self.registry.get_bot(aid), "mod_player_id", "") or "").strip()
+                    resolved_pid = raw_hdr_pid or fallback_pid
+
                     conn = LiveConnection(
                         astrbot_id=aid,
                         send_text=_send,
@@ -299,6 +309,8 @@ class BridgeWebSocketClientManager:
                         metadata={
                             "direction": target.connection_mode,
                             "remote_url": safe_url,
+                            "player_id": resolved_pid,
+                            "display_name": decoded_dname,
                         },
                     )
                     registered = await self.registry.register_connection(conn)
@@ -311,6 +323,16 @@ class BridgeWebSocketClientManager:
                         )
                         await ws.close(code=4009, message=b"already_connected")
                         break
+                    snap = self.registry.get_snapshot(aid)
+                    if resolved_pid:
+                        snap.mc_player_id = resolved_pid
+                    if decoded_dname:
+                        snap.mc_display_name = decoded_dname
+                    if self.on_connect is not None:
+                        try:
+                            await self.on_connect(aid)
+                        except Exception as exc:
+                            self.logger.debug(f"[angel_avatar] 反向 on_connect 回调异常({aid}): {exc}")
                     self.logger.info(
                         f"[angel_avatar] 假人 '{aid}' 反向连接已建立 ({target.connection_mode} -> {safe_url})"
                     )

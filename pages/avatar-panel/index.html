@@ -144,16 +144,28 @@
     th { color: var(--muted); font-weight: 600; font-size: 12px; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     /* 假人卡片列表 */
-    .bot-list { display: flex; flex-direction: column; gap: 12px; }
+    .bot-list { display: flex; flex-direction: column; gap: 16px; }
     .bot-item {
-      border: 1px solid var(--border);
+      border: 1.5px solid var(--border);
+      border-left: 4px solid var(--border);
       border-radius: 10px;
-      background: var(--sub-card);
-      padding: 14px 16px;
+      background: var(--card);
+      padding: 16px 18px;
       display: flex;
       flex-direction: column;
       gap: 12px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
+    body.dark .bot-item {
+      background: #171c27;
+      border-color: #364156;
+      border-left-color: #364156;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+    }
+    .bot-item.is-online { border-left-color: var(--ok); }
+    .bot-item.is-warn { border-left-color: var(--warn); }
+    .bot-item.is-err { border-left-color: var(--danger); }
     .bot-top {
       display: grid;
       grid-template-columns: auto minmax(130px, 1fr) minmax(140px, 1fr) minmax(220px, 1.5fr) minmax(175px, 1.1fr) auto;
@@ -183,6 +195,16 @@
       gap: 8px;
       flex-wrap: wrap;
     }
+    .bot-umo-line {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+    }
     .bot-err-line {
       grid-column: 1 / -1;
       padding: 7px 10px;
@@ -211,6 +233,9 @@
       right: 24px;
       bottom: 72px;
       z-index: 21;
+      padding: 9px 18px;
+      font-size: 14px;
+      font-weight: 600;
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
     }
     .dirty-hint { font-size: 13px; color: var(--warn); font-weight: 500; }
@@ -457,7 +482,7 @@
     </div>
   </div>
 
-  <button class="btn floating-refresh-btn" type="button" title="立即全量刷新配置与状态（在线状态每 10 秒自动静默刷新）" onclick="handleRefreshClick()">刷新状态</button>
+  <button class="btn btn-primary floating-refresh-btn" type="button" title="立即全量刷新配置与状态（在线状态每 10 秒自动静默刷新）" onclick="handleRefreshClick()">刷新状态</button>
 
   <div class="footer-bar">
     <span id="dirtyHint" class="dirty-hint" style="visibility: hidden;">● 有未保存的修改</span>
@@ -473,6 +498,7 @@
     const LIVE_STATUS_POLL_MS = 10000;
     let currentPersonas = ['default'];
     let currentBots = [];
+    let globalWhitelistEnabled = false;
     let isDirty = false;
     let isSaving = false;
     let isAddingBot = false;
@@ -718,6 +744,33 @@
       return `${scheme}${addr || '<服务地址>'}${fullPath}`;
     }
 
+    function renderBotMcIdentity(bot) {
+      if (!bot || !bot.online) return '';
+      const dname = String(bot.mc_display_name || '').trim();
+      const pid = String(bot.player_id || '').trim();
+      if (dname && pid && dname !== pid) {
+        return `<span class="badge">游戏内: ${escapeHtml(dname)} (${escapeHtml(pid)})</span>`;
+      }
+      if (dname || pid) {
+        return `<span class="badge">游戏内: ${escapeHtml(dname || pid)}</span>`;
+      }
+      return '';
+    }
+
+    function computeBotUmo(bot) {
+      const aid = String((bot && bot.astrbot_id) || '').trim();
+      return aid ? `angelavatar:GroupMessage:${aid}` : 'angelavatar:GroupMessage:<保存后生成>';
+    }
+
+    function updateBotUmoPreview(idx) {
+      const bot = currentBots[idx];
+      if (!bot) return;
+      const umo = computeBotUmo(bot);
+      bot.umo = umo;
+      const el = document.getElementById(`botUmoPreview_${idx}`);
+      if (el) el.textContent = umo;
+    }
+
     function updateBotPreview(idx) {
       const el = document.getElementById(`botUrlPreview_${idx}`);
       if (el && currentBots[idx]) {
@@ -766,6 +819,16 @@
       if (badge.innerHTML !== nextHtml) {
         badge.innerHTML = nextHtml;
       }
+    }
+
+    function getBotItemStateClass(bot) {
+      if (bot.online) return 'is-online';
+      if (isReverseMode(bot.connection_mode) && bot.enabled) {
+        const st = bot.client_status || 'idle';
+        if (st === 'auth_rejected') return 'is-err';
+        if (st === 'occupied' || st === 'config_error' || st === 'connecting') return 'is-warn';
+      }
+      return '';
     }
 
     function renderBotStatusBadge(bot) {
@@ -873,7 +936,9 @@
           : '';
 
         const item = document.createElement('div');
-        item.className = 'bot-item';
+        item.id = `botItem_${idx}`;
+        const stateCls = getBotItemStateClass(bot);
+        item.className = stateCls ? `bot-item ${stateCls}` : 'bot-item';
         item.innerHTML = `
           <div class="bot-top">
             <div class="field">
@@ -899,7 +964,7 @@
                   placeholder="3~16位英文/数字/下划线"
                   value="${escapeHtml(bot.astrbot_id || '')}"
                   ${bot._editingId ? '' : 'readonly style="opacity:0.84;cursor:not-allowed;"'}
-                  oninput="currentBots[${idx}].astrbot_id = this.value; markDirty();"
+                  oninput="currentBots[${idx}].astrbot_id = this.value; updateBotUmoPreview(${idx}); markDirty();"
                 />
                 <button class="btn btn-sm" type="button" onclick="copyText(currentBots[${idx}].astrbot_id, 'astrbot_id')">复制</button>
                 <button class="btn btn-sm" type="button" onclick="toggleEditBotId(${idx})">${bot._editingId ? '锁定' : '编辑'}</button>
@@ -921,6 +986,15 @@
               </label>
               <button class="btn btn-sm btn-danger" type="button" onclick="removeBotRow(${idx})">删除</button>
             </div>
+          </div>
+          <div class="bot-umo-line">
+            <span>会话 UMO（用于 AstrBot 白名单 / 天使之心群配置）：</span>
+            <code id="botUmoPreview_${idx}">${escapeHtml(computeBotUmo(bot))}</code>
+            <button class="btn btn-sm" type="button" onclick="copyText(computeBotUmo(currentBots[${idx}]), '会话 UMO')">复制 UMO</button>
+            <span id="botMcIdentity_${idx}">${renderBotMcIdentity(bot)}</span>
+            ${globalWhitelistEnabled && bot.enabled && bot.in_global_whitelist === false
+              ? '<span class="badge warn" title="AstrBot 已开启全局会话白名单，请复制此 UMO 粘贴到 AstrBot「配置 → 访问控制 → 白名单」中，否则假人消息会被拦截">⚠ 未在全局白名单中</span>'
+              : ''}
           </div>
           ${reverseHtml}
         `;
@@ -1050,6 +1124,7 @@
       document.getElementById('enableImRemoteAction').checked = !!cp.enable_im_remote_action;
       document.getElementById('imRemoteWhitelist').value = (cp.im_remote_action_whitelist || []).join('\n');
 
+      globalWhitelistEnabled = !!data.global_whitelist_enabled;
       currentPersonas = Array.isArray(data.personas) && data.personas.length ? data.personas : ['default'];
       currentBots = Array.isArray(data.bots) ? data.bots.map((b) => ({
         ...b,
@@ -1140,7 +1215,20 @@
         bot.client_status = live.client_status || 'idle';
         bot.client_error = live.client_error || '';
         bot.client_active = !!live.client_active;
+        bot.player_id = live.player_id || '';
+        bot.mc_display_name = live.mc_display_name || '';
 
+        const itemEl = document.getElementById(`botItem_${idx}`);
+        if (itemEl) {
+          const stateCls = getBotItemStateClass(bot);
+          const nextCls = stateCls ? `bot-item ${stateCls}` : 'bot-item';
+          if (itemEl.className !== nextCls) itemEl.className = nextCls;
+        }
+        const mcIdWrap = document.getElementById(`botMcIdentity_${idx}`);
+        if (mcIdWrap) {
+          const nextMc = renderBotMcIdentity(bot);
+          if (mcIdWrap.innerHTML !== nextMc) mcIdWrap.innerHTML = nextMc;
+        }
         const badgeWrap = document.getElementById(`botStatusBadge_${idx}`);
         if (badgeWrap) {
           const nextBadge = renderBotStatusBadge(bot);

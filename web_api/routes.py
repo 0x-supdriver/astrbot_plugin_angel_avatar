@@ -240,6 +240,21 @@ class AvatarPanelAPI:
         actual_port = ws_server.actual_port if ws_server is not None else ws_port
         actual_path = ws_server.path if ws_server is not None else ws_path
 
+        global_wl_enabled = False
+        global_wl_set: set[str] = set()
+        try:
+            global_cfg = self.context.get_config()
+            psettings = global_cfg.get("platform_settings", {}) if isinstance(global_cfg, dict) else {}
+            if isinstance(psettings, dict) and psettings.get("enable_id_white_list", False):
+                global_wl_set = {
+                    str(item).strip()
+                    for item in (psettings.get("id_whitelist") or [])
+                    if str(item).strip()
+                }
+                global_wl_enabled = bool(global_wl_set)
+        except Exception:
+            pass
+
         online_ids = set(self.plugin.registry.list_online_ids())
         bots_view: list[dict[str, Any]] = []
         for bot in self.plugin.registry.list_bots():
@@ -253,6 +268,11 @@ class AvatarPanelAPI:
             assembled_url = ""
             if is_reverse_connection_mode(bot.connection_mode):
                 assembled_url, _ = bot.resolved_mod_ws_url()
+            in_global_wl = (
+                (not global_wl_enabled)
+                or (bot.umo in global_wl_set)
+                or (bot.astrbot_id in global_wl_set)
+            )
             bots_view.append(
                 {
                     "astrbot_id": bot.astrbot_id,
@@ -272,7 +292,9 @@ class AvatarPanelAPI:
                     "client_active": bool(link_status.get("active", False)),
                     "online": bot.astrbot_id in online_ids,
                     "umo": bot.umo,
-                    "player_id": str((conn.metadata if conn else {}).get("player_id") or ""),
+                    "in_global_whitelist": in_global_wl,
+                    "player_id": snap.mc_player_id or str((conn.metadata if conn else {}).get("player_id") or ""),
+                    "mc_display_name": snap.mc_display_name or str((conn.metadata if conn else {}).get("display_name") or ""),
                     "capabilities_count": len(snap.capabilities),
                 }
             )
@@ -288,6 +310,7 @@ class AvatarPanelAPI:
                 "path": actual_path,
                 "url": _format_ws_url(ws_host, actual_port, actual_path),
             },
+            "global_whitelist_enabled": global_wl_enabled,
             "config": {
                 "ws_host": ws_host,
                 "ws_port": ws_port,
@@ -343,7 +366,8 @@ class AvatarPanelAPI:
                 "client_status": link_status["state"],
                 "client_error": link_status["error"],
                 "client_active": bool(link_status.get("active", False)),
-                "player_id": str((conn.metadata if conn else {}).get("player_id") or ""),
+                "player_id": snap.mc_player_id or str((conn.metadata if conn else {}).get("player_id") or ""),
+                "mc_display_name": snap.mc_display_name or str((conn.metadata if conn else {}).get("display_name") or ""),
                 "capabilities_count": len(snap.capabilities),
             }
         return {

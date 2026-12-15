@@ -153,33 +153,57 @@ async def discover_available_astrbot_bots(context: Any) -> list[dict[str, str]]:
     return discovered
 
 
-def _is_explicitly_mentioned(text: str, bot: BotEntry) -> bool:
-    """判断公屏聊天文本是否显式 @ 了当前假人（@astrbot_id 或 @display_name）。"""
+def _is_explicitly_mentioned(
+    text: str,
+    bot: BotEntry,
+    extra_aliases: tuple[str, ...] | list[str] = (),
+) -> bool:
+    """判断公屏聊天文本是否直接点名了当前假人（支持 @ 或直呼名称/ID）。
+
+    自动匹配范围：``bot.astrbot_id``、``bot.display_name``、``bot.mod_player_id``
+    以及运行时从模组获取的 ``player_id`` / ``display_name``（免去用户在天使之心逐个手填别名）。
+    - 纯 ASCII 英文/数字名称按词边界匹配（不区分大小写，防止 ``ava1`` 误匹配 ``ava10`` 或邮箱）；
+    - 含中文等非 ASCII 字符的名称支持直接子串匹配（如「验收A在线吗」命中「验收A」）。
+    """
     raw = str(text or "")
-    if "@" not in raw:
+    if not raw.strip():
         return False
     lower = raw.lower()
-    candidates = {
-        str(bot.astrbot_id or "").strip().lower(),
-        str(bot.display_name or "").strip().lower(),
-    }
-    candidates.discard("")
+    candidates: set[str] = set()
+    for val in (bot.astrbot_id, bot.display_name, bot.mod_player_id, *extra_aliases):
+        s = str(val or "").strip().lower()
+        # 跳过过短或泛指默认名，避免误唤醒
+        if len(s) >= 2 and s not in {"default", "bot", "ai"}:
+            candidates.add(s)
+
     for name in candidates:
-        needle = f"@{name}"
+        is_ascii_ident = all(ch.isascii() and (ch.isalnum() or ch in "_-") for ch in name)
         start = 0
         while True:
-            idx = lower.find(needle, start)
+            idx = lower.find(name, start)
             if idx < 0:
                 break
-            # 避免把邮箱 foo@name.com 当成 @点名
-            if idx > 0 and (lower[idx - 1].isalnum() or lower[idx - 1] == "_"):
-                start = idx + 1
-                continue
-            end_idx = idx + len(needle)
-            if end_idx < len(lower) and (lower[end_idx].isalnum() or lower[end_idx] == "_"):
-                start = idx + 1
-                continue
-            return True
+            if is_ascii_ident:
+                before_ok = (
+                    idx == 0
+                    or lower[idx - 1] == "@"
+                    or not (lower[idx - 1].isascii() and (lower[idx - 1].isalnum() or lower[idx - 1] == "_"))
+                )
+                end_idx = idx + len(name)
+                after_ok = (
+                    end_idx >= len(lower)
+                    or not (lower[end_idx].isascii() and (lower[end_idx].isalnum() or lower[end_idx] == "_"))
+                )
+                # 排除邮箱 foo@name.com（@ 紧挨前面字母数字）
+                if idx > 1 and lower[idx - 1] == "@" and (
+                    lower[idx - 2].isascii() and (lower[idx - 2].isalnum() or lower[idx - 2] == "_")
+                ):
+                    before_ok = False
+                if before_ok and after_ok:
+                    return True
+            else:
+                return True
+            start = idx + 1
     return False
 
 
@@ -193,6 +217,7 @@ def create_synthetic_event(
     route_chat_to_angelheart: bool = False,
     forward_reply_as_say: bool = False,
     say_callback: SayCallback | None = None,
+    mention_aliases: tuple[str, ...] | list[str] = (),
 ) -> AngelAvatarEvent:
     """构造可安全进入 AstrBot 主管道的合成事件，并挂载天使之魂所需旁路上下文。
 
@@ -227,7 +252,7 @@ def create_synthetic_event(
         raw_chat_text = str(
             ev_data.get("text") or ev_data.get("message") or ""
         ).strip() or parsed.prompt_text
-        explicit_at = _is_explicitly_mentioned(raw_chat_text, bot)
+        explicit_at = _is_explicitly_mentioned(raw_chat_text, bot, extra_aliases=mention_aliases)
         msg.message = (
             [At(qq=bot.astrbot_id), Plain(text=raw_chat_text)]
             if explicit_at

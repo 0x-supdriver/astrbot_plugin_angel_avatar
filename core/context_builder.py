@@ -122,12 +122,19 @@ def parse_incoming_envelope(
                     chat_channel=channel,
                 )
             prefix = f"[MC聊天/{channel}]" if channel and channel != "global" else "[MC聊天]"
+            is_private = channel.lower() in PRIVATE_CHAT_CHANNELS
+            sender_label = sender_name
+            if sender_id and (is_private or data_dict.get("sender_is_avatar") is True):
+                if sender_id != sender_name:
+                    sender_label = f"{sender_name}(sender_id={sender_id})"
+                elif is_private:
+                    sender_label = f"{sender_name}(sender_id={sender_id})"
             inline_sight = (
                 str(data_dict.get("sight") or "").strip()
                 if GAME_EVENT_REGISTRY.supports_inline_sight(event_name)
                 else ""
             )
-            chat_prompt = f"{prefix} {sender_name}: {text}"
+            chat_prompt = f"{prefix} {sender_label}: {text}"
             if inline_sight:
                 chat_prompt += f"（眼前视野: {inline_sight}）"
             return ParsedGameInput(
@@ -253,7 +260,12 @@ def format_temp_world_context(
     include_sight: bool = True,
 ) -> str:
     """生成写入 extra_user_content_parts 的临时动态游戏环境与运行态上下文（不含稳定能力集，保护前缀缓存）。"""
-    parts = [f"[化身身份] astrbot_id={bot.astrbot_id} 名称={bot.display_name}"]
+    mc_dname = (snapshot.mc_display_name or "").strip()
+    mc_pid = (snapshot.mc_player_id or "").strip()
+    id_line = f"[化身身份] astrbot_id={bot.astrbot_id} 名称={mc_dname or bot.display_name}"
+    if mc_pid:
+        id_line += f" (真实游戏id: {mc_pid})"
+    parts = [id_line]
     parts.append(
         snapshot.format_compact_summary(
             max_entities=max_entities,
@@ -302,7 +314,7 @@ def format_avatar_system_instruction(
         "  - `actions` 立即投递给模组任务队列：**禁止传入 `start_time`/`end_time`/`timeout_ticks`**，可使用 `args.queue`、`args.preempt` 与原语声明的 `duration_ticks`，建议按需小批投递；`schedule` 为插件侧定时（`delay_sec`/`at_sec`，上限 "
         f"{max_window_sec} 秒）。工具返回 `ok=true` 仅代表已投递（对应 `request_id`），**不代表已执行成功**；不需要行动时可不调用工具。\n"
         "- **发言、语言与响应节奏（重要）**：\n"
-        "  - 需要让玩家在游戏公屏看到的话（含动作后的简短反馈）**必须**放进 `mc_action` 的 `say` 动作中（可在同批 `actions` 末尾附带）。\n"
+        "  - 需要让玩家在游戏公屏看到的话（含动作后的简短反馈）**必须**放进 `mc_action` 的 `say` 动作中（可在同批 `actions` 末尾附带）；收到私聊（如 `[MC聊天/private]`/`[MC聊天/whisper]`，抬头含 `sender_id=...`）时，若要私聊回复对方，**必须使用 `say` 的 `target_player` 参数并严格填写该 `sender_id`**（勿填中文昵称）。\n"
         "  - **回复语言必须纯粹（严禁中英混杂）**：无论是游戏公屏发言还是回复文本，**要么全中文，要么全英文，绝不混杂**。状态摘要与视野中的英文方块/物品/实体/生物群系 ID（如 `oak_planks`、`stone_bricks`、`deepslate_iron_ore`、`swamp`、`zombie`）**仅用于工具参数与内部识别**；用中文回答时**必须全部翻译成自然中文**（如“橡木木板”、“石砖”、“深板岩铁矿石”、“沼泽”、“僵尸”），严禁在中文句子里夹带英文方块名、物品名、生物名或群系 ID（仅玩家 ID 允许保留原文）。\n"
         "  - `emote` 可与 `say` 在同一批 `actions` 中同时执行（边做动作边说话），请在合适情绪下自然配合使用。\n"
         "  - 调用完包含 `say` 的 `mc_action` 后，最终文本输出只需极简确认（如「已执行」），不要复述状态或写长段总结，以尽快结束本回合。\n"

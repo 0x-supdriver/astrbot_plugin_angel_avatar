@@ -11,8 +11,9 @@
 ### 新增
 - **公屏聊天默认接入天使之心（多假人防误唤醒）**：
   - 假人合成事件统一采用 `GroupMessage` 模拟群组身份（`angelavatar:GroupMessage:<astrbot_id>`），`bypass_angelheart` 默认改为 `false`（未安装或未启用天使之心时自动安全降级直通）。
-  - 公屏聊天交由天使之心的离场/在场两态、唤醒词与轻量秘书模型判断是否接话（仅显式 `@astrbot_id` / `@display_name` 时附带 `At`，避免对 A 说话时误唤醒 B），且不占用 `event_scheduler` 串行槽位；**私聊消息**（`private`/`whisper`/`tell`/`direct`/`dm`/`pm`）与**受击/死亡/任务完成等游戏事件**仍始终绕过天使之心、0 延迟直通。
-- **独立配置页在线状态 10 秒慢刷新**：新增超轻量只读内存接口 `GET /live_status`，前端每 10 秒静默局部刷新 WS 与各假人在线状态（不重建表单、不覆盖未保存修改，切后台自动暂停）；并将「刷新状态」按钮固定悬浮在页面右下角「保存配置」上方。
+  - 公屏聊天交由天使之心的离场/在场两态、唤醒词与轻量秘书模型判断是否接话（直呼假人名称/ID 或 `@` 自动挂 `At(self)` 唤醒，避免对 A 说话时误唤醒 B），且不占用 `event_scheduler` 串行槽位；**私聊消息**（`private`/`whisper`/`tell`/`direct`/`dm`/`pm`，抬头显式附 `sender_id=...` 供模型准确填写 `say.target_player`）与**受击/死亡/任务完成等游戏事件**仍始终绕过天使之心、0 延迟直通。
+  - **模组 `display_name` 三处透传与天使之心唤醒词自动同步**：完整接入 M2B `auth`、`B2M` HTTP 101 响应头 `X-Avatar-Display-Name`/`X-Avatar-Player-Id`（UTF-8 百分号解码）及 `capabilities`/`runtime` 上报；假人上线、改名与下线时自动刷新天使之心 `ChatProfileStore` 托管模板的唤醒词（尊重用户手动绑定的自定义模板），并在 `[化身身份]`、独立配置页与 `/avatar` 同步展示游戏内显示名与真实游戏 ID。
+- **独立配置页在线状态 10 秒慢刷新与 UMO 展示**：新增超轻量只读内存接口 `GET /live_status`，前端每 10 秒静默局部刷新 WS、各假人在线状态及游戏内显示名（不重建表单、不覆盖未保存修改，切后台自动暂停）；每张假人卡片增强边框与左侧状态色条分隔、展示会话 UMO 与一键复制（开启 AstrBot 全局白名单时自动检测漏配提醒）；「刷新状态」按钮改为蓝底大号样式并固定悬浮在页面右下角「保存配置」上方。
 - **双向 WebSocket 三模式支持**（与模组 `1.2.0-beta` 镜像对齐）：
   - `MOD_TO_BOT`（默认）：插件作为明文 WS 服务端，复用插件实例全局 `ws_token`；公网 `wss://` 交由外部反代（Caddy / Nginx 等）终止 TLS。
   - `BOT_TO_MOD_WS` / `BOT_TO_MOD_WSS`：插件作为客户端主动连模组，按假人拆分填写 **服务地址 + 路径前缀（默认 `/avatar`）+ 目标 `player_id`** 与目标 MC 服务器签发的 `server_token`，后台按模式自动拼接完整 `ws://`/`wss://` URL 并通过 HTTP `Authorization: Bearer <server_token>` 握手；缺失 `server_token` 时不建联且绝不回退全局 `ws_token`。反向模式下不自动连接，由独立配置页的「上线 / 下线」按钮手动控制，断线后按指数退避重连（总时限 5 分钟，重新点击上线重置计时）。
@@ -47,6 +48,8 @@
   - 增加未保存修改提示、刷新/重置/删除确认框与保存防连点保护。
 
 ### 修复
+- 修复开启隔离天使之心时仅剔除 `event.plugins_name` 未同步清理 `activated_handlers` 导致天使之心 `assistant_busy` 锁死 300 秒的问题。
+- 修复私聊事件抬头缺少 `sender_id` 导致模型误用中文昵称填写 `say(target_player=...)` 的问题。
 - 修复 B2M 模式下因留空 `server_token` 触发「配置不完整（`config_error`）」后，补全 Token 并保存配置仍残留旧报错状态的 Bug（现 `sync_bots` 会自动重新校验并清除已修复状态）。
 - 修复首次进入独立配置页不自动扫描人格、以及手动新增/切换人格后保存导致重复生成或覆盖假人条目的 Bug（现每次进入页面自动扫描并追加新增人格的默认假人）。
 - 修复独立配置页与后端 API 中 `enable_im_query` 默认值与 schema 不一致（静默开启）的问题。

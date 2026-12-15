@@ -30,6 +30,7 @@ from .bridge.protocol import (
 from .bridge.ws_client import BridgeWebSocketClientManager
 from .bridge.ws_server import BridgeWebSocketServer
 from .core.action_tool import McActionTool
+from .core.angelheart_sync import sync_angel_heart_profile_aliases
 from .core.context_builder import (
     ParsedGameInput,
     format_avatar_system_instruction,
@@ -90,6 +91,7 @@ class AngelAvatarPlugin(Star):
             dispatcher=self.dispatcher,
             on_game_event=self._handle_game_envelope,
             logger=logger,
+            on_connect=self._handle_bot_connect,
             on_disconnect=self._handle_bot_disconnect,
         )
         self._sync_lock = asyncio.Lock()
@@ -246,6 +248,7 @@ class AngelAvatarPlugin(Star):
             on_game_event=self._handle_game_envelope,
             logger=logger,
             policy_provider=self._get_plugin_policy,
+            on_connect=self._handle_bot_connect,
             on_disconnect=self._handle_bot_disconnect,
         )
         self._ws_host = host
@@ -259,10 +262,59 @@ class AngelAvatarPlugin(Star):
         except Exception as exc:
             logger.error(f"[angel_avatar] 同步反向 WebSocket 客户端失败: {exc}", exc_info=True)
 
+    def _get_angel_heart_plugin(self) -> Any:
+        """获取已激活的天使之心插件实例（未安装或未激活时返回 None）。"""
+        try:
+            all_stars = self.context.get_all_stars() or []
+            for star in all_stars:
+                if getattr(star, "name", "") == ANGEL_HEART_PLUGIN_NAME and bool(
+                    getattr(star, "activated", True)
+                ):
+                    return getattr(star, "star_cls", None) or getattr(star, "instance", None)
+        except Exception:
+            pass
+        return None
+
+    def _sync_angel_heart_aliases(self, astrbot_id: str, *, online: bool = True) -> None:
+        bot = self.registry.get_bot(astrbot_id)
+        if bot is None:
+            return
+        ah_plugin = self._get_angel_heart_plugin()
+        if ah_plugin is None:
+            return
+        snap = self.registry.get_snapshot(astrbot_id)
+        conn = self.registry.get_connection(astrbot_id)
+        meta = (conn.metadata if conn else {}) or {}
+        mc_display_name = (
+            snap.mc_display_name
+            or str(meta.get("display_name") or "").strip()
+            if online
+            else ""
+        )
+        mc_player_id = (
+            snap.mc_player_id
+            or str(meta.get("player_id") or "").strip()
+            if online
+            else ""
+        )
+        sync_angel_heart_profile_aliases(
+            ah_plugin,
+            bot,
+            mc_display_name=mc_display_name,
+            mc_player_id=mc_player_id,
+            online=online,
+            logger=logger,
+        )
+
+    async def _handle_bot_connect(self, astrbot_id: str) -> None:
+        """假人上线时同步最新游戏内 display_name / player_id 到天使之心唤醒词。"""
+        self._sync_angel_heart_aliases(astrbot_id, online=True)
+
     async def _handle_bot_disconnect(self, astrbot_id: str) -> None:
-        """假人断连时清理其定时任务与待处理事件队列，避免离线空转。"""
+        """假人断连时清理其定时任务与待处理事件队列，并刷新天使之心唤醒词清除旧服运行时名称。"""
         cancelled = await self.dispatcher.cancel_bot_tasks(astrbot_id)
         self.event_scheduler.clear_bot(astrbot_id)
+        self._sync_angel_heart_aliases(astrbot_id, online=False)
         if cancelled:
             logger.debug(f"[angel_avatar] 假人 {astrbot_id} 断连，已取消 {cancelled} 个定时任务")
 
@@ -377,7 +429,8 @@ class AngelAvatarPlugin(Star):
 
         snapshot = self.registry.get_snapshot(astrbot_id)
         conn = self.registry.get_connection(astrbot_id)
-        player_id = str((conn.metadata if conn else {}).get("player_id") or "")
+        prev_identity = (snapshot.mc_display_name, snapshot.mc_player_id)
+        player_id = snapshot.mc_player_id or str((conn.metadata if conn else {}).get("player_id") or "")
 
         parsed = parse_incoming_envelope(
             bot,
@@ -385,6 +438,15 @@ class AngelAvatarPlugin(Star):
             snapshot,
             bot_player_id=player_id,
         )
+        # capabilities / runtime 携带最新 display_name 或 player_id 时同步更新连接元数据与天使之心唤醒词
+        curr_identity = (snapshot.mc_display_name, snapshot.mc_player_id)
+        if curr_identity != prev_identity:
+            if conn is not None:
+                if snapshot.mc_display_name:
+                    conn.metadata["display_name"] = snapshot.mc_display_name
+                if snapshot.mc_player_id:
+                    conn.metadata["player_id"] = snapshot.mc_player_id
+            self._sync_angel_heart_aliases(astrbot_id, online=True)
         if not parsed.should_trigger or not parsed.prompt_text:
             return
 
@@ -439,6 +501,16 @@ class AngelAvatarPlugin(Star):
                 logger.debug(f"[angel_avatar] 同步假人 {astrbot_id} 人格失败（继续使用默认）: {exc}")
 
             latest_snapshot = self.registry.get_snapshot(astrbot_id)
+            live_conn = self.registry.get_connection(astrbot_id)
+            conn_meta = (live_conn.metadata if live_conn else {}) or {}
+            rt_pid = str((latest_snapshot.runtime_state or {}).get("player_id") or "").strip()
+            mention_aliases = [
+                latest_snapshot.mc_display_name,
+                latest_snapshot.mc_player_id,
+                str(conn_meta.get("player_id") or "").strip(),
+                str(conn_meta.get("display_name") or "").strip(),
+                rt_pid,
+            ]
             event = create_synthetic_event(
                 bot=latest_bot,
                 parsed=parsed,
@@ -448,6 +520,7 @@ class AngelAvatarPlugin(Star):
                 route_chat_to_angelheart=route_chat_to_angelheart,
                 forward_reply_as_say=bool(self.config.get("forward_llm_reply_as_say", False)),
                 say_callback=self._send_say_from_event,
+                mention_aliases=mention_aliases,
             )
             self.context.get_event_queue().put_nowait(event)
 
@@ -561,8 +634,8 @@ class AngelAvatarPlugin(Star):
         if not event.get_extra("angelavatar_bypass_angelheart", True):
             return
 
-        # 在 StarRequestSubStage 阶段提前将天使之心从本事件启用插件列表剔除，
-        # 避免后续 on_llm_request / on_agent_done / on_decorating_result / after_message_sent 冲突。
+        # 1. 在 StarRequestSubStage 阶段提前将天使之心从本事件启用插件列表剔除，
+        #    避免后续 on_llm_request / on_agent_done / on_decorating_result / after_message_sent 触发。
         if event.plugins_name is None:
             all_stars = self.context.get_all_stars() or []
             event.plugins_name = [
@@ -574,6 +647,17 @@ class AngelAvatarPlugin(Star):
             event.plugins_name = [
                 name for name in event.plugins_name if name != ANGEL_HEART_PLUGIN_NAME
             ]
+
+        # 2. WakingCheckStage 已提前生成 activated_handlers 列表，且 StarRequestSubStage 直接遍历该列表；
+        #    必须同步从当前 activated_handlers 中原地移除排在后面的天使之心 handler，
+        #    否则 smart_reply_handler 会照常运行并锁住 assistant_busy，而后续 after_message_sent 又被 plugins_name 拦掉导致死锁 300s。
+        activated_handlers = event.get_extra("activated_handlers", None)
+        if isinstance(activated_handlers, list):
+            for idx in range(len(activated_handlers) - 1, -1, -1):
+                handler = activated_handlers[idx]
+                mod_path = str(getattr(handler, "handler_module_path", "") or "")
+                if ANGEL_HEART_PLUGIN_NAME in mod_path:
+                    activated_handlers.pop(idx)
 
     @filter.on_using_llm_tool()
     async def on_avatar_using_tool(self, event: AstrMessageEvent, tool: Any, tool_args: Any = None) -> None:
@@ -703,9 +787,18 @@ class AngelAvatarPlugin(Star):
             return
         lines = ["[AngelAvatar 假人列表]"]
         for bot in bots:
-            online = "在线" if self.registry.get_connection(bot.astrbot_id) else "离线"
+            conn = self.registry.get_connection(bot.astrbot_id)
+            snap = self.registry.get_snapshot(bot.astrbot_id)
+            online = "在线" if conn else "离线"
             state = "启用" if bot.enabled else "停用"
+            mc_dname = snap.mc_display_name or str((conn.metadata if conn else {}).get("display_name") or "").strip()
+            mc_pid = snap.mc_player_id or str((conn.metadata if conn else {}).get("player_id") or "").strip()
+            mc_info = ""
+            if mc_dname and mc_pid and mc_dname != mc_pid:
+                mc_info = f" | mc={mc_dname}({mc_pid})"
+            elif mc_dname or mc_pid:
+                mc_info = f" | mc={mc_dname or mc_pid}"
             lines.append(
-                f"- {bot.display_name} | id={bot.astrbot_id} | persona={bot.persona_id} | {state}/{online}"
+                f"- {bot.display_name} | id={bot.astrbot_id} | persona={bot.persona_id}{mc_info} | {state}/{online}"
             )
         yield event.plain_result("\n".join(lines))

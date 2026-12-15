@@ -22,6 +22,7 @@ dist/
 # 项目级提示词与本地联调接力文档（仅本地保留，不上传 GitHub）
 .agy-prompt
 MOD_SYNC_NOTES.md
+MOD_TO_PLUGIN_NOTE*.md
 HANDOFF.md
 
 # 本地联调数据快照（压测前后对比用，不上传 GitHub）

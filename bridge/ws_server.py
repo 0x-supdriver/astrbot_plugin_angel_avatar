@@ -41,6 +41,7 @@ class BridgeWebSocketServer:
         logger: Any,
         auth_timeout_sec: float = 10.0,
         policy_provider: Callable[[], dict[str, Any]] | None = None,
+        on_connect: Callable[[str], Awaitable[None]] | None = None,
         on_disconnect: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.host = host
@@ -54,6 +55,7 @@ class BridgeWebSocketServer:
         self.logger = logger
         self.auth_timeout_sec = auth_timeout_sec
         self.policy_provider = policy_provider
+        self.on_connect = on_connect
         self.on_disconnect = on_disconnect
         self._envelope_handler = BridgeEnvelopeHandler(
             dispatcher=dispatcher,
@@ -235,6 +237,7 @@ class BridgeWebSocketServer:
                 "mc_version": env.payload.get("mc_version", ""),
                 "mod_version": env.payload.get("mod_version", ""),
                 "player_id": env.payload.get("player_id", ""),
+                "display_name": env.payload.get("display_name") or env.payload.get("player_name") or "",
             },
         )
         registered = await self.registry.register_connection(conn)
@@ -252,6 +255,19 @@ class BridgeWebSocketServer:
                 f"[angel_avatar] 拒绝重复正向连接 '{astrbot_id}'（已有健康连接占用，返回 already_connected）"
             )
             return "", None
+
+        snap = self.registry.get_snapshot(astrbot_id)
+        init_pid = str(conn.metadata.get("player_id") or "").strip()
+        init_dname = str(conn.metadata.get("display_name") or "").strip()
+        if init_pid:
+            snap.mc_player_id = init_pid
+        if init_dname:
+            snap.mc_display_name = init_dname
+        if self.on_connect is not None:
+            try:
+                await self.on_connect(astrbot_id)
+            except Exception as exc:
+                self.logger.debug(f"[angel_avatar] on_connect 回调异常({astrbot_id}): {exc}")
 
         policy = self.policy_provider() if self.policy_provider else None
         await ws.send_str(

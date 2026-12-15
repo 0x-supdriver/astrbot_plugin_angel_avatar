@@ -89,6 +89,8 @@ class WorldSnapshot:
     capability_names: set[str] = field(default_factory=set)
     task_queue_format: str = ""
     runtime_state: dict[str, Any] = field(default_factory=dict)
+    mc_player_id: str = ""
+    mc_display_name: str = ""
     recent_done_tasks: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=32))
     # 跨重连保留的 task_id -> 已发送 ACK 次数（含首次最多 4 次），不依赖 32 条展示缓存
     task_ack_counts: OrderedDict[str, int] = field(default_factory=OrderedDict)
@@ -111,6 +113,8 @@ class WorldSnapshot:
         self.capability_names.clear()
         self.task_queue_format = ""
         self.runtime_state.clear()
+        self.mc_player_id = ""
+        self.mc_display_name = ""
         self.extra_states.clear()
         self.last_seq_by_kind.clear()
         self.updated_at = 0.0
@@ -162,10 +166,23 @@ class WorldSnapshot:
             tqf = data.get("task_queue_format")
             if isinstance(tqf, str):
                 self.task_queue_format = tqf
+            pid = str(data.get("player_id") or "").strip()
+            if pid:
+                self.mc_player_id = pid
+            dname = str(data.get("display_name") or "").strip()
+            if dname:
+                self.mc_display_name = dname
         elif kind_l == "runtime":
             # 1.2.0-beta：runtime 为完整可覆盖快照，移除 done 与 active_targets；缺失 cooldowns 时清空
+            pid = str(data.get("player_id") or "").strip()
+            if pid:
+                self.mc_player_id = pid
+            dname = str(data.get("display_name") or "").strip()
+            if dname:
+                self.mc_display_name = dname
             self.runtime_state = {
                 "player_id": data.get("player_id"),
+                "display_name": data.get("display_name"),
                 "tick": data.get("tick"),
                 "running": [dict(r) for r in data.get("running") if isinstance(r, dict)]
                 if isinstance(data.get("running"), list)
