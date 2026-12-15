@@ -129,10 +129,10 @@
     }
   },
   "bypass_angelheart": {
-    "description": "隔离天使之心拦截",
+    "description": "隔离天使之心拦截（默认关闭，公屏聊天接入天使之心）",
     "type": "bool",
-    "default": true,
-    "hint": "开启后，Minecraft 假人事件通过 OTHER_MESSAGE 通道并跳过天使之心的群聊防抖与上下文重写，仅保留天使之魂记忆联动。"
+    "default": false,
+    "hint": "默认关闭：若已安装并启用天使之心，MC 公屏聊天将以模拟群聊身份（angelavatar:GroupMessage:<astrbot_id>）接入天使之心的离场/在场两态与轻量秘书判断，避免多假人同服时互相误唤醒；私聊消息与受击/死亡/任务完成等游戏事件仍始终绕过天使之心、0 延迟直通（未安装天使之心时公屏聊天自动降级直通）。开启则所有假人事件均跳过天使之心。"
   },
   "forward_llm_reply_as_say": {
     "description": "自动转发主回复文本为 say 动作",

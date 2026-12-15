@@ -455,6 +455,55 @@ class WebSocketServerPathAndReverseClientTests(unittest.IsolatedAsyncioTestCase)
             await client_mgr.close()
             await dispatcher.shutdown()
 
+    async def test_b2m_config_error_cleared_after_sync_bots(self) -> None:
+        logger = _CaptureLogger()
+        reg = InstanceRegistry()
+        dispatcher = ActionDispatcher(reg, logger)
+
+        async def _noop(aid: str, env: Envelope) -> None:
+            _ = (aid, env)
+
+        client_mgr = BridgeWebSocketClientManager(
+            registry=reg,
+            dispatcher=dispatcher,
+            on_game_event=_noop,
+            logger=logger,
+        )
+        bot_missing_tok = BotEntry(
+            astrbot_id="ava_cfg",
+            display_name="CfgTest",
+            enabled=True,
+            connection_mode=CONN_MODE_BOT_TO_MOD_WS,
+            mod_address="127.0.0.1:6200",
+            mod_path="/avatar",
+            mod_player_id="alice",
+            server_token="",
+        )
+        try:
+            ok, err = await client_mgr.connect_bot(bot_missing_tok)
+            self.assertFalse(ok)
+            self.assertIn("server_token", err)
+            self.assertEqual(client_mgr.get_status("ava_cfg")["state"], "config_error")
+
+            # 补全 server_token 并保存配置触发 sync_bots -> 不应继续显示 config_error
+            bot_fixed = BotEntry(
+                astrbot_id="ava_cfg",
+                display_name="CfgTest",
+                enabled=True,
+                connection_mode=CONN_MODE_BOT_TO_MOD_WS,
+                mod_address="127.0.0.1:6200",
+                mod_path="/avatar",
+                mod_player_id="alice",
+                server_token="tok_valid",
+            )
+            await client_mgr.sync_bots([bot_fixed])
+            st = client_mgr.get_status("ava_cfg")
+            self.assertEqual(st["state"], "idle")
+            self.assertEqual(st["error"], "")
+        finally:
+            await client_mgr.close()
+            await dispatcher.shutdown()
+
     async def test_m2b_preemption_guard_and_release_reconnect(self) -> None:
         logger = _CaptureLogger()
         reg = InstanceRegistry()

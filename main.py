@@ -401,12 +401,32 @@ class AngelAvatarPlugin(Star):
 
         await self._enqueue_bot_turn(astrbot_id, parsed, envelope)
 
+    def _is_angel_heart_active(self) -> bool:
+        """检测天使之心插件是否已安装并激活（未安装时公屏聊天自动降级直通，防止消息被框架静音）。"""
+        try:
+            all_stars = self.context.get_all_stars() or []
+            return any(
+                getattr(star, "name", "") == ANGEL_HEART_PLUGIN_NAME
+                and bool(getattr(star, "activated", True))
+                for star in all_stars
+            )
+        except Exception:
+            return False
+
     async def _enqueue_bot_turn(
         self,
         astrbot_id: str,
         parsed: ParsedGameInput,
         envelope: Envelope,
     ) -> None:
+        bypass_angelheart = bool(self.config.get("bypass_angelheart", False))
+        route_chat_to_angelheart = (
+            (not bypass_angelheart)
+            and parsed.is_chat
+            and (not parsed.is_private_chat)
+            and self._is_angel_heart_active()
+        )
+
         async def _dispatch_to_pipeline() -> None:
             if self.registry.get_connection(astrbot_id) is None:
                 return
@@ -424,11 +444,18 @@ class AngelAvatarPlugin(Star):
                 parsed=parsed,
                 envelope=envelope,
                 snapshot=latest_snapshot,
-                bypass_angelheart=bool(self.config.get("bypass_angelheart", True)),
+                bypass_angelheart=bypass_angelheart,
+                route_chat_to_angelheart=route_chat_to_angelheart,
                 forward_reply_as_say=bool(self.config.get("forward_llm_reply_as_say", False)),
                 say_callback=self._send_say_from_event,
             )
             self.context.get_event_queue().put_nowait(event)
+
+        if route_chat_to_angelheart:
+            # 交由天使之心处理时，天使之心自身负责防抖/离场拦截/单飞锁；
+            # 若走 event_scheduler，被天使之心 stop_event() 的消息不会触发 after_message_sent 而占用槽位。
+            await _dispatch_to_pipeline()
+            return
 
         action = await self.event_scheduler.enqueue(
             astrbot_id,
@@ -514,15 +541,20 @@ class AngelAvatarPlugin(Star):
         """假人单回合管线完成后立即释放调度槽位，放出高优先级待处理事件。"""
         if not isinstance(event, AngelAvatarEvent) and event.get_platform_name() != PLATFORM_NAME:
             return
+        if event.get_extra("angelavatar_routed_to_angelheart", False):
+            return
         astrbot_id = str(
             event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""
         ).strip()
         if astrbot_id:
             await self.event_scheduler.on_turn_finished(astrbot_id)
 
-    @filter.event_message_type(filter.EventMessageType.OTHER_MESSAGE, priority=999)
+    @filter.event_message_type(
+        filter.EventMessageType.GROUP_MESSAGE | filter.EventMessageType.OTHER_MESSAGE,
+        priority=999,
+    )
     async def on_avatar_other_message(self, event: AstrMessageEvent) -> None:
-        """隔离天使之心事件钩子：仅对本插件合成的 OTHER_MESSAGE 生效，保留天使之魂。"""
+        """隔离天使之心事件钩子：非公屏聊天游戏事件始终跳过天使之心，保留天使之魂；公屏聊天按开关决定是否接入天使之心。"""
         if not isinstance(event, AngelAvatarEvent) and event.get_platform_name() != PLATFORM_NAME:
             return
 
@@ -614,7 +646,11 @@ class AngelAvatarPlugin(Star):
             req.func_tool.remove_tool("send_message_to_user")
 
         snapshot = self.registry.get_snapshot(astrbot_id)
-        if isinstance(req.contexts, list) and req.contexts:
+        if (
+            not bool(event.get_extra("angelheart_prompt_rewritten", False))
+            and isinstance(req.contexts, list)
+            and req.contexts
+        ):
             pruned, stats = prune_avatar_contexts(
                 req.contexts,
                 max_turns=int(self.config.get("context_max_turns", 12) or 0),

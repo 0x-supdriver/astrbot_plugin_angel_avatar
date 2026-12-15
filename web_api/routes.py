@@ -296,7 +296,7 @@ class AvatarPanelAPI:
                 "action_time_window_sec": _safe_int(cfg.get("action_time_window_sec"), 60),
                 "event_rate_limit_sec": _safe_float(cfg.get("event_rate_limit_sec"), 1.5),
                 "damage_cooldown_sec": _safe_float(cfg.get("damage_cooldown_sec"), 2.5),
-                "bypass_angelheart": bool(cfg.get("bypass_angelheart", True)),
+                "bypass_angelheart": bool(cfg.get("bypass_angelheart", False)),
                 "forward_llm_reply_as_say": bool(cfg.get("forward_llm_reply_as_say", False)),
                 "auto_discover_bots": bool(cfg.get("auto_discover_bots", True)),
                 "token_consumption": {
@@ -316,6 +316,53 @@ class AvatarPanelAPI:
             "discovered_sources": discovered,
             "token_stats": token_stats,
         }
+
+    def _build_live_status_payload(self) -> dict[str, Any]:
+        """轻量只读运行态快照（不触碰磁盘/SQLite、不回传 Token，供面板慢刷新轮询）。"""
+        cfg = self.plugin.config
+        ws_server = getattr(self.plugin, "_ws_server", None)
+        ws_client_mgr = getattr(self.plugin, "_ws_client_mgr", None)
+        ws_host = str(cfg.get("ws_host") or "0.0.0.0")
+        ws_port, _ = validate_port(cfg.get("ws_port", 6199))
+        ws_path, _ = normalize_ws_path(cfg.get("ws_path", "/"))
+        actual_port = ws_server.actual_port if ws_server is not None else ws_port
+        actual_path = ws_server.path if ws_server is not None else ws_path
+
+        online_ids = set(self.plugin.registry.list_online_ids())
+        bots_status: dict[str, dict[str, Any]] = {}
+        for bot in self.plugin.registry.list_bots():
+            conn = self.plugin.registry.get_connection(bot.astrbot_id)
+            snap = self.plugin.registry.get_snapshot(bot.astrbot_id)
+            link_status = (
+                ws_client_mgr.get_status(bot.astrbot_id)
+                if ws_client_mgr is not None and is_reverse_connection_mode(bot.connection_mode)
+                else {"state": "idle", "error": "", "active": False}
+            )
+            bots_status[bot.astrbot_id] = {
+                "online": bot.astrbot_id in online_ids,
+                "client_status": link_status["state"],
+                "client_error": link_status["error"],
+                "client_active": bool(link_status.get("active", False)),
+                "player_id": str((conn.metadata if conn else {}).get("player_id") or ""),
+                "capabilities_count": len(snap.capabilities),
+            }
+        return {
+            "ws": {
+                "running": ws_server is not None,
+                "host": ws_host,
+                "port": actual_port,
+                "path": actual_path,
+                "url": _format_ws_url(ws_host, actual_port, actual_path),
+            },
+            "bots": bots_status,
+        }
+
+    async def get_live_status(self):
+        try:
+            return _ok(self._build_live_status_payload())
+        except Exception as exc:
+            logger.error(f"[angel_avatar] WebUI 读取实时在线状态失败: {exc}", exc_info=True)
+            return _err(f"读取实时在线状态失败: {exc}", status_code=500)
 
     async def get_state(self):
         try:
@@ -553,7 +600,7 @@ class AvatarPanelAPI:
             cfg["action_time_window_sec"] = action_window
             cfg["event_rate_limit_sec"] = event_rate
             cfg["damage_cooldown_sec"] = damage_cd
-            cfg["bypass_angelheart"] = bool(cfg_in.get("bypass_angelheart", True))
+            cfg["bypass_angelheart"] = bool(cfg_in.get("bypass_angelheart", False))
             cfg["forward_llm_reply_as_say"] = bool(cfg_in.get("forward_llm_reply_as_say", False))
             cfg["auto_discover_bots"] = bool(cfg_in.get("auto_discover_bots", True))
             existing_tc = cfg.get("token_consumption") if isinstance(cfg.get("token_consumption"), dict) else {}
@@ -588,6 +635,7 @@ def register_all_routes(context: Context, plugin: Any) -> None:
     api = AvatarPanelAPI(context, plugin)
     routes = [
         (f"/{PLUGIN_NAME}/state", api.get_state, ["GET"], "读取天使化身配置与在线状态"),
+        (f"/{PLUGIN_NAME}/live_status", api.get_live_status, ["GET"], "轻量读取天使化身实时在线状态"),
         (f"/{PLUGIN_NAME}/token_stats", api.get_token_stats, ["GET"], "读取天使化身 Token 消耗与缓存命中率"),
         (f"/{PLUGIN_NAME}/save", api.save_config, ["POST"], "保存天使化身配置并热生效"),
         (f"/{PLUGIN_NAME}/regenerate_token", api.regenerate_token, ["POST"], "重新随机生成鉴权 Token"),

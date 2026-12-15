@@ -208,10 +208,30 @@ class BridgeWebSocketClientManager:
                     name=f"angel_avatar_ws_client_{aid}",
                 )
 
-        # 清理非反向或已删除假人的残留状态
+        # 清理非反向、已删除、已禁用或配置变更后已修复的残留状态
         for aid in list(self._statuses.keys()):
             bot = bot_map.get(aid)
             if bot is None or not is_reverse_connection_mode(getattr(bot, "connection_mode", "")):
+                self._statuses.pop(aid, None)
+                continue
+            if aid in self._desired_online:
+                continue
+            st = self._statuses.get(aid)
+            if st is None:
+                continue
+            if not bot.enabled:
+                self._statuses.pop(aid, None)
+                continue
+            if st.state == "config_error":
+                target, err = self._validate_target(bot)
+                if target is not None:
+                    self._statuses.pop(aid, None)
+                else:
+                    self._statuses[aid] = ClientLinkStatus(
+                        state="config_error", error=err or "配置无效"
+                    )
+            elif st.state in ("auth_rejected", "occupied"):
+                # 用户在离线状态下重新保存配置后清除旧鉴权/占用报错，便于重新点击上线验证
                 self._statuses.pop(aid, None)
 
     async def _stop_bot_task(self, astrbot_id: str) -> None:

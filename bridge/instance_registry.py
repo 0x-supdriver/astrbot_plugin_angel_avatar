@@ -49,8 +49,8 @@ class BotEntry:
 
     @property
     def umo(self) -> str:
-        """合成事件在 AstrBot 中对应的 unified_msg_origin。"""
-        return f"angelavatar:OtherMessage:{self.astrbot_id}"
+        """合成事件在 AstrBot 中对应的 unified_msg_origin（统一模拟群聊身份）。"""
+        return f"angelavatar:GroupMessage:{self.astrbot_id}"
 
     def resolved_mod_ws_url(self) -> tuple[str, str | None]:
         """优先用 (mod_address, mod_path, mod_player_id) 组装完整 URL；兼容旧 mod_ws_url。"""

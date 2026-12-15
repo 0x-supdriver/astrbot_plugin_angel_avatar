@@ -153,29 +153,94 @@ async def discover_available_astrbot_bots(context: Any) -> list[dict[str, str]]:
     return discovered
 
 
+def _is_explicitly_mentioned(text: str, bot: BotEntry) -> bool:
+    """判断公屏聊天文本是否显式 @ 了当前假人（@astrbot_id 或 @display_name）。"""
+    raw = str(text or "")
+    if "@" not in raw:
+        return False
+    lower = raw.lower()
+    candidates = {
+        str(bot.astrbot_id or "").strip().lower(),
+        str(bot.display_name or "").strip().lower(),
+    }
+    candidates.discard("")
+    for name in candidates:
+        needle = f"@{name}"
+        start = 0
+        while True:
+            idx = lower.find(needle, start)
+            if idx < 0:
+                break
+            # 避免把邮箱 foo@name.com 当成 @点名
+            if idx > 0 and (lower[idx - 1].isalnum() or lower[idx - 1] == "_"):
+                start = idx + 1
+                continue
+            end_idx = idx + len(needle)
+            if end_idx < len(lower) and (lower[end_idx].isalnum() or lower[end_idx] == "_"):
+                start = idx + 1
+                continue
+            return True
+    return False
+
+
 def create_synthetic_event(
     *,
     bot: BotEntry,
     parsed: ParsedGameInput,
     envelope: Envelope,
     snapshot: WorldSnapshot,
-    bypass_angelheart: bool = True,
+    bypass_angelheart: bool = False,
+    route_chat_to_angelheart: bool = False,
     forward_reply_as_say: bool = False,
     say_callback: SayCallback | None = None,
 ) -> AngelAvatarEvent:
-    """构造可安全进入 AstrBot 主管道的合成事件，并挂载天使之魂所需旁路上下文。"""
+    """构造可安全进入 AstrBot 主管道的合成事件，并挂载天使之魂所需旁路上下文。
+
+    - 统一使用 ``MessageType.GROUP_MESSAGE`` + ``Group(bot.astrbot_id, bot.display_name)``，
+      让每个假人具备稳定的模拟群组会话身份（``angelavatar:GroupMessage:<astrbot_id>``）。
+    - 当 ``route_chat_to_angelheart=True`` 且本事件为非私聊公屏聊天（``parsed.is_chat`` 且非 ``parsed.is_private_chat``）时：
+      不强行注入 ``At(self)`` / ``is_wake=True``，仅在文本显式 ``@假人`` 时附带 ``At``，
+      其余交由天使之心的离场/在场两态、唤醒词与轻量秘书模型决定是否接话。
+    - 私聊消息与非聊天游戏事件（受击/死亡/任务完成等）始终设置 ``angelavatar_bypass_angelheart=True``，
+      确保 0 延迟直通主脑，不被群聊防抖延迟或丢弃。
+    """
+    use_angelheart = bool(
+        route_chat_to_angelheart
+        and parsed.is_chat
+        and not parsed.is_private_chat
+        and not bypass_angelheart
+    )
+    effective_bypass = not use_angelheart
+
     msg = AstrBotMessage()
-    msg.type = MessageType.OTHER_MESSAGE
+    msg.type = getattr(MessageType, "GROUP_MESSAGE", MessageType.OTHER_MESSAGE)
     msg.self_id = bot.astrbot_id
     msg.session_id = bot.astrbot_id
     msg.message_id = envelope.id
     msg.group = Group(group_id=bot.astrbot_id, group_name=bot.display_name)
     msg.sender = MessageMember(user_id=parsed.sender_id, nickname=parsed.sender_name)
-    msg.message = [
-        At(qq=bot.astrbot_id),
-        Plain(text=parsed.prompt_text),
-    ]
-    msg.message_str = parsed.prompt_text
+
+    if use_angelheart:
+        # 交由天使之心处理时使用干净的原始聊天正文，避免账本重复拼出两层昵称前缀
+        payload = envelope.payload if isinstance(envelope.payload, dict) else {}
+        ev_data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        raw_chat_text = str(
+            ev_data.get("text") or ev_data.get("message") or ""
+        ).strip() or parsed.prompt_text
+        explicit_at = _is_explicitly_mentioned(raw_chat_text, bot)
+        msg.message = (
+            [At(qq=bot.astrbot_id), Plain(text=raw_chat_text)]
+            if explicit_at
+            else [Plain(text=raw_chat_text)]
+        )
+        msg.message_str = raw_chat_text
+    else:
+        msg.message = [
+            At(qq=bot.astrbot_id),
+            Plain(text=parsed.prompt_text),
+        ]
+        msg.message_str = parsed.prompt_text
+
     msg.raw_message = {
         "source": PLATFORM_NAME,
         "astrbot_id": bot.astrbot_id,
@@ -191,24 +256,31 @@ def create_synthetic_event(
     )
 
     event = AngelAvatarEvent(
-        message_str=parsed.prompt_text,
+        message_str=msg.message_str,
         message_obj=msg,
         platform_meta=platform_meta,
         session_id=bot.astrbot_id,
         forward_reply_as_say=forward_reply_as_say,
         say_callback=say_callback,
     )
-    event.is_wake = True
-    event.is_at_or_wake_command = True
+    if use_angelheart:
+        explicit_at = any(isinstance(c, At) for c in msg.message)
+        event.is_wake = explicit_at
+        event.is_at_or_wake_command = explicit_at
+    else:
+        event.is_wake = True
+        event.is_at_or_wake_command = True
     event.set_extra("angelavatar_bot_id", bot.astrbot_id)
     event.set_extra("angelavatar_event_name", parsed.event_name)
     event.set_extra("angelavatar_has_inline_sight", bool(parsed.inline_sight))
-    event.set_extra("angelavatar_bypass_angelheart", bypass_angelheart)
+    event.set_extra("angelavatar_bypass_angelheart", effective_bypass)
+    event.set_extra("angelavatar_routed_to_angelheart", use_angelheart)
     # 延迟到 on_llm_request 按用户配置的 context_event_ttl_sec 与最新快照动态生成临时上下文，
     # 避免写死 180s TTL 或在排队后使用陈旧快照。
 
-    # 显式标记未经天使之心重写，避免天使之魂误判格式；并挂上秘书级结构化摘要供 RAG 召回
-    event.set_extra("angelheart_prompt_rewritten", False)
+    # 跳过天使之心时显式标记未经重写，避免天使之魂误判格式；走天使之心时由天使之心自行标记。
+    if effective_bypass:
+        event.set_extra("angelheart_prompt_rewritten", False)
     event.angelheart_context = build_angelheart_context_json(
         bot,
         parsed,

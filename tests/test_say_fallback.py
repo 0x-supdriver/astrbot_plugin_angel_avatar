@@ -56,10 +56,16 @@ def _ensure_astrbot_stubs() -> None:
     api_mc = types.ModuleType("astrbot.api.message_components")
     api_mc.Plain = _Plain  # type: ignore[attr-defined]
 
+    class _KwObj:
+        def __init__(self, **kwargs) -> None:
+            self.__dict__.update(kwargs)
+
     api_platform = types.ModuleType("astrbot.api.platform")
-    api_platform.AstrBotMessage = type("AstrBotMessage", (), {})  # type: ignore[attr-defined]
-    api_platform.MessageMember = type("MessageMember", (), {})  # type: ignore[attr-defined]
-    api_platform.MessageType = type("MessageType", (), {"OTHER_MESSAGE": "other"})  # type: ignore[attr-defined]
+    api_platform.AstrBotMessage = _KwObj  # type: ignore[attr-defined]
+    api_platform.MessageMember = _KwObj  # type: ignore[attr-defined]
+    api_platform.MessageType = type(
+        "MessageType", (), {"OTHER_MESSAGE": "other", "GROUP_MESSAGE": "group"}
+    )  # type: ignore[attr-defined]
 
     class _PlatformMetadata:
         def __init__(self, **kwargs) -> None:
@@ -75,7 +81,7 @@ def _ensure_astrbot_stubs() -> None:
     core_ctx.AstrAgentContext = type("AstrAgentContext", (), {})  # type: ignore[attr-defined]
     core_msg = types.ModuleType("astrbot.core.message")
     core_msg_comp = types.ModuleType("astrbot.core.message.components")
-    core_msg_comp.At = type("At", (), {})  # type: ignore[attr-defined]
+    core_msg_comp.At = _KwObj  # type: ignore[attr-defined]
     core_msg_comp.Plain = _Plain  # type: ignore[attr-defined]
     core_msg_res = types.ModuleType("astrbot.core.message.message_event_result")
     core_msg_res.MessageChain = _MessageChain  # type: ignore[attr-defined]
@@ -85,9 +91,9 @@ def _ensure_astrbot_stubs() -> None:
     core_plat_meta = types.ModuleType("astrbot.core.platform.platform_metadata")
     core_plat_meta.PlatformMetadata = _PlatformMetadata  # type: ignore[attr-defined]
     core_plat_abm = types.ModuleType("astrbot.core.platform.astrbot_message")
-    core_plat_abm.AstrBotMessage = type("AstrBotMessage", (), {})  # type: ignore[attr-defined]
-    core_plat_abm.Group = type("Group", (), {})  # type: ignore[attr-defined]
-    core_plat_abm.MessageMember = type("MessageMember", (), {})  # type: ignore[attr-defined]
+    core_plat_abm.AstrBotMessage = _KwObj  # type: ignore[attr-defined]
+    core_plat_abm.Group = _KwObj  # type: ignore[attr-defined]
+    core_plat_abm.MessageMember = _KwObj  # type: ignore[attr-defined]
     core_plat_mt = types.ModuleType("astrbot.core.platform.message_type")
     core_plat_mt.MessageType = api_platform.MessageType  # type: ignore[attr-defined]
 

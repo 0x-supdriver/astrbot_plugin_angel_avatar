@@ -21,6 +21,9 @@ HIGH_PRIORITY_EVENTS = frozenset(
 )
 
 
+PRIVATE_CHAT_CHANNELS = frozenset({"private", "whisper", "tell", "direct", "dm", "pm"})
+
+
 @dataclass(slots=True)
 class ParsedGameInput:
     """规范化后的上行游戏消息。"""
@@ -32,6 +35,11 @@ class ParsedGameInput:
     is_chat: bool
     should_trigger: bool
     inline_sight: str = ""
+    chat_channel: str = ""
+
+    @property
+    def is_private_chat(self) -> bool:
+        return self.is_chat and self.chat_channel.strip().lower() in PRIVATE_CHAT_CHANNELS
 
     @property
     def is_high_priority(self) -> bool:
@@ -101,6 +109,8 @@ def parse_incoming_envelope(
             ).strip()
             text = str(data_dict.get("text") or data_dict.get("message") or "").strip()
             channel = str(data_dict.get("channel") or "global").strip()
+            if data_dict.get("is_private") is True and channel.lower() not in PRIVATE_CHAT_CHANNELS:
+                channel = "private"
             if not text or _is_self_sender(bot, sender_id, sender_name, bot_player_id):
                 return ParsedGameInput(
                     prompt_text="",
@@ -109,6 +119,7 @@ def parse_incoming_envelope(
                     event_name=EVENT_CHAT,
                     is_chat=True,
                     should_trigger=False,
+                    chat_channel=channel,
                 )
             prefix = f"[MC聊天/{channel}]" if channel and channel != "global" else "[MC聊天]"
             inline_sight = (
@@ -127,6 +138,7 @@ def parse_incoming_envelope(
                 is_chat=True,
                 should_trigger=True,
                 inline_sight=inline_sight,
+                chat_channel=channel,
             )
 
         sender_id, sender_name = GAME_EVENT_REGISTRY.extract_sender(event_name, data_dict)
@@ -291,7 +303,7 @@ def format_avatar_system_instruction(
         f"{max_window_sec} 秒）。工具返回 `ok=true` 仅代表已投递（对应 `request_id`），**不代表已执行成功**；不需要行动时可不调用工具。\n"
         "- **发言、语言与响应节奏（重要）**：\n"
         "  - 需要让玩家在游戏公屏看到的话（含动作后的简短反馈）**必须**放进 `mc_action` 的 `say` 动作中（可在同批 `actions` 末尾附带）。\n"
-        "  - **回复语言必须纯粹**：无论是游戏公屏发言还是回复文本，**要么全中文，要么全英文，不要中英混杂**（游戏内专有名词/玩家 ID 除外）。\n"
+        "  - **回复语言必须纯粹（严禁中英混杂）**：无论是游戏公屏发言还是回复文本，**要么全中文，要么全英文，绝不混杂**。状态摘要与视野中的英文方块/物品/实体/生物群系 ID（如 `oak_planks`、`stone_bricks`、`deepslate_iron_ore`、`swamp`、`zombie`）**仅用于工具参数与内部识别**；用中文回答时**必须全部翻译成自然中文**（如“橡木木板”、“石砖”、“深板岩铁矿石”、“沼泽”、“僵尸”），严禁在中文句子里夹带英文方块名、物品名、生物名或群系 ID（仅玩家 ID 允许保留原文）。\n"
         "  - `emote` 可与 `say` 在同一批 `actions` 中同时执行（边做动作边说话），请在合适情绪下自然配合使用。\n"
         "  - 调用完包含 `say` 的 `mc_action` 后，最终文本输出只需极简确认（如「已执行」），不要复述状态或写长段总结，以尽快结束本回合。\n"
         "  - `[当前游戏状态]` 已实时同步位置、生命、护甲装备、快捷栏与 `0..35` 全量非空背包、世界环境、眼前视野（`sight`）、附近实体与运行态；普通闲聊、受击（已内联血量与 8 格内实体）或上下文已有答案时请直接调用 `mc_action`，无需额外调用 `query_avatar_state`。\n"
